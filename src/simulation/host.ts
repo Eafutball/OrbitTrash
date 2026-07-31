@@ -204,6 +204,7 @@ export class SimulationHost {
     this.tugs = state.tugs;
     this.beams = state.beams;
     this.explosions = state.explosions;
+    r.sweeps = state.sweeps;
   }
 
   private applyFull(full: FullState): void {

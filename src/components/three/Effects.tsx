@@ -10,6 +10,7 @@ const TUG_MAX = 8;
 const BEAM_MAX = 8;
 const SAIL_MAX = 128;
 const BOOM_MAX = 96;
+const SWEEP_MAX = 4;
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -20,11 +21,13 @@ export function Effects() {
   const beamsRef = useRef<THREE.InstancedMesh>(null);
   const sailsRef = useRef<THREE.InstancedMesh>(null);
   const boomsRef = useRef<THREE.InstancedMesh>(null);
+  const sweepsRef = useRef<THREE.InstancedMesh>(null);
 
   const tugGeom = useMemo(() => new THREE.OctahedronGeometry(0.035, 0), []);
   const beamGeom = useMemo(() => new THREE.CylinderGeometry(0.006, 0.006, 1, 8), []);
   const sailGeom = useMemo(() => new THREE.OctahedronGeometry(0.075, 0), []);
   const planeGeom = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
+  const sweepGeom = useMemo(() => new THREE.SphereGeometry(1, 24, 14), []);
 
   const tugMat = useMemo(
     () =>
@@ -70,6 +73,18 @@ export function Effects() {
       }),
     [],
   );
+  const sweepMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#b18cff',
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    [],
+  );
 
   const matrix = useMemo(() => new THREE.Matrix4(), []);
   const quat = useMemo(() => new THREE.Quaternion(), []);
@@ -84,7 +99,8 @@ export function Effects() {
     const beams = beamsRef.current;
     const sails = sailsRef.current;
     const booms = boomsRef.current;
-    if (!tugs || !thrusters || !beams || !sails || !booms) return;
+    const sweeps = sweepsRef.current;
+    if (!tugs || !thrusters || !beams || !sails || !booms || !sweeps) return;
 
     const now = performance.now() / 1000;
     const render = simEngine.render;
@@ -200,6 +216,30 @@ export function Effects() {
     booms.count = Math.min(eIdx, BOOM_MAX);
     booms.instanceMatrix.needsUpdate = true;
     if (booms.instanceColor) booms.instanceColor.needsUpdate = true;
+
+    // Magnetic sweep fields
+    let swIdx = 0;
+    for (const sw of render.sweeps) {
+      if (swIdx >= SWEEP_MAX) break;
+      const progress = sw.dur > 0 ? sw.t / sw.dur : 0;
+      pos.set(
+        sw.pos.x * SCENE_SCALE,
+        sw.pos.y * SCENE_SCALE,
+        sw.pos.z * SCENE_SCALE,
+      );
+      const pulse = 1 + Math.sin(now * 3 + swIdx) * 0.03;
+      const s = sw.radius * SCENE_SCALE * (0.8 + progress * 0.4) * pulse;
+      matrix.makeTranslation(pos.x, pos.y, pos.z);
+      scale.set(s, s, s);
+      matrix.scale(scale);
+      sweeps.setMatrixAt(swIdx, matrix);
+      const life = 1 - progress;
+      sweeps.setColorAt(swIdx, color.setRGB(0.7, 0.55, 1).multiplyScalar(0.7 + life * 0.3));
+      swIdx++;
+    }
+    sweeps.count = Math.min(swIdx, SWEEP_MAX);
+    sweeps.instanceMatrix.needsUpdate = true;
+    if (sweeps.instanceColor) sweeps.instanceColor.needsUpdate = true;
   });
 
   return (
@@ -209,6 +249,7 @@ export function Effects() {
       <instancedMesh ref={beamsRef} args={[beamGeom, beamMat, BEAM_MAX]} frustumCulled={false} />
       <instancedMesh ref={sailsRef} args={[sailGeom, sailMat, SAIL_MAX]} frustumCulled={false} />
       <instancedMesh ref={boomsRef} args={[planeGeom, glowMat, BOOM_MAX]} frustumCulled={false} />
+      <instancedMesh ref={sweepsRef} args={[sweepGeom, sweepMat, SWEEP_MAX]} frustumCulled={false} />
     </>
   );
 }

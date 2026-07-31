@@ -109,6 +109,12 @@ simEngine.onEvent((ev) => {
       if (ev.meta === 'LASER') audio.laser();
       else if (ev.meta === 'ION_TUG') audio.tug();
       else if (ev.meta === 'DRAG_SAIL') audio.sail();
+      else if (ev.meta === 'MAGNETIC_SWEEP') audio.sweep();
+      else if (ev.meta === 'NET') audio.net();
+      else if (ev.meta === 'KINETIC') audio.kinetic();
+      break;
+    case 'TOOL_UNLOCKED':
+      audio.unlock();
       break;
     case 'SOLAR_STORM':
       audio.storm();

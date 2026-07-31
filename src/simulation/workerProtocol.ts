@@ -42,6 +42,13 @@ export interface RenderBoom {
   size: number;
 }
 
+export interface RenderSweep {
+  pos: Vec3;
+  radius: number;
+  t: number;
+  dur: number;
+}
+
 /** Per-frame, copy-on-write render state (dense typed arrays, no GC in hot path). */
 export interface RenderState {
   positions: Float32Array;
@@ -52,6 +59,7 @@ export interface RenderState {
   tugs: RenderTug[];
   beams: RenderBeam[];
   explosions: RenderBoom[];
+  sweeps: RenderSweep[];
 }
 
 export function emptyRenderState(): RenderState {
@@ -64,6 +72,7 @@ export function emptyRenderState(): RenderState {
     tugs: [],
     beams: [],
     explosions: [],
+    sweeps: [],
   };
 }
 
@@ -120,6 +129,16 @@ export function buildRenderState(e: SimEngine): RenderState {
     explosions.push({ pos: { ...ex.pos }, t: ex.t, dur: ex.dur, size: ex.size });
   }
 
+  const sweeps: RenderSweep[] = [];
+  for (const sw of e.sweeps) {
+    sweeps.push({
+      pos: { ...sw.pos },
+      radius: sw.radius,
+      t: sw.timer,
+      dur: sw.dur,
+    });
+  }
+
   return {
     positions,
     flags,
@@ -129,6 +148,7 @@ export function buildRenderState(e: SimEngine): RenderState {
     tugs,
     beams,
     explosions,
+    sweeps,
   };
 }
 

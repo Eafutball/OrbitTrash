@@ -1,6 +1,6 @@
 # OrbitTrash
 
-Interactive 3D orbital debris simulator. Model a near-Earth debris field, watch collisions spiral into a Kessler syndrome, and fight back with three cleanup tools.
+Interactive 3D orbital debris simulator. Model a near-Earth debris field, watch collisions spiral into a Kessler syndrome, and fight back with six cleanup tools unlocked by score.
 
 ## Run
 
@@ -20,12 +20,15 @@ The simulation is a 5-minute (simulated) mission. Reduce debris to 50% of the in
 
 **Space weather** — solar storms randomly expand the upper atmosphere: LEO drag multiplies (great for deorbiting) while your panels harvest less light.
 
-**Tools** (`1` / `2` / `3`):
-- **Ion Tug** — docks with a target and tows it into a decaying orbit. Fuel-limited and mass-sensitive: light fragments fall fast, heavy derelicts drain propellant.
-- **Laser** — vaporizes small debris fragments instantly and ablates larger satellites/derelicts toward reentry. 40 battery per shot, 10s cooldown. The laser array platform is indestructible and never breaks.
-- **Drag Sail** — deploy a sail on LEO debris (< 2000 km); drag multiplies and the piece decays quickly. 30 battery, single-use.
+**Tools** — research progression: score from cleaning unlocks the fleet. Tug (free) → Laser (30 pts) → Drag Sail (60) → Magnetic Sweep (120) → Net (200) → Kinetic Rod (300).
+- **Ion Tug** (`1`) — docks with a target and tows it into a decaying orbit. Fuel-limited and mass-sensitive: light fragments fall fast, heavy derelicts drain propellant.
+- **Laser** (`2`) — vaporizes small debris fragments instantly and ablates larger satellites/derelicts toward reentry. 40 battery per shot, 10s cooldown, +10 score per hit. The laser array platform is indestructible and never breaks.
+- **Drag Sail** (`3`) — deploy a sail on LEO debris (< 2000 km); drag multiplies and the piece decays quickly. 30 battery, single-use.
+- **Magnetic Sweep** (`4`) — anchor a pulsing EM field on any satellite: everything within 900 km is marked, dragged down, and deorbits for a steady score trickle. 1.8 battery/s while active, 90s duration, 75s cooldown.
+- **Net** (`5`) — deploy a 700 km capture zone that bags up to 12 fragments at once. 60 battery, 40s cooldown.
+- **Kinetic Rod** (`6`) — fire a hypervelocity rod at a satellite or derelict: it shatters into fast-decaying fragments with a shock that nudges neighbors. 50 battery, 25s cooldown.
 
-**Controls**: `Space` pause · `1`/`2`/`3` tools · `Esc` deselect · `H` help · `M` mute · `R` reset · drag to orbit camera, scroll to zoom, click to select/deploy · on touch devices a virtual joystick drives the camera.
+**Controls**: `Space` pause · `1`–`6` tools (locked tools show their score requirement) · `Esc` deselect · `H` help · `M` mute · `R` reset · drag to orbit camera, scroll to zoom, click to select/deploy · on touch devices a virtual joystick drives the camera.
 
 ## Architecture
 

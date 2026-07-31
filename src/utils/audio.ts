@@ -107,6 +107,23 @@ export const audio = {
     noise(0.5, 700, 0.12, 'bandpass');
     tone(420, 0.5, 'sine', 0.05, 120);
   },
+  sweep(): void {
+    tone(160, 0.8, 'sawtooth', 0.07, 90);
+    tone(320, 0.6, 'sine', 0.05, 180);
+  },
+  net(): void {
+    noise(0.4, 1400, 0.12, 'bandpass');
+    tone(760, 0.3, 'sine', 0.07, 420);
+  },
+  kinetic(): void {
+    noise(0.5, 2400, 0.2, 'highpass');
+    tone(220, 0.4, 'square', 0.14, 60);
+  },
+  unlock(): void {
+    tone(523, 0.12, 'triangle', 0.14);
+    tone(659, 0.12, 'triangle', 0.14, undefined, 0.1);
+    tone(784, 0.22, 'triangle', 0.16, undefined, 0.2);
+  },
   explosion(): void {
     noise(0.6, 900, 0.3);
     tone(90, 0.5, 'sine', 0.22, 40);

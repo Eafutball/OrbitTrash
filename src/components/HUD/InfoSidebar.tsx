@@ -120,10 +120,11 @@ export function InfoSidebar() {
           </p>
           <div className="mt-1 rounded-lg bg-black/30 px-2 py-1.5 text-[11px] leading-snug text-slate-300">
             <span className="font-semibold text-orbit-cyan">How to play:</span>{' '}
-            pick a tool (keys 1–3), then click debris in orbit to deploy it. Laser
-            and tug drain the battery; sails and tows cost more for heavier mass.
-            Solar storms raise LEO drag and dim your panels. Space pauses, Esc
-            deselects.
+            pick a tool (keys 1–6), then click debris in orbit to deploy it. You
+            start with the ion tug — earn score to unlock the laser, drag sail,
+            and the area-based magnetic sweep, net, and kinetic rod. Laser, net,
+            and kinetic cost battery; the sweep and tug drain it over time. Solar
+            storms raise LEO drag and dim your panels. Space pauses, Esc deselects.
           </div>
         </>
       )}

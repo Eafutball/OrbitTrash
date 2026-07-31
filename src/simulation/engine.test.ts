@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { SimEngine, EARTH_RADIUS } from './engine';
-import type { SimBody } from '../types';
+import { SimEngine, EARTH_RADIUS, BATTERY_MAX } from './engine';
+import type { SimBody, ToolType } from '../types';
 
 function clearBodies(eng: SimEngine): void {
   eng.bodies.length = 0;
@@ -119,6 +119,7 @@ describe('cleanup tools', () => {
     addBody(eng, target);
     addBody(eng, station);
     eng.power.battery = 500;
+    eng.stats.score = 500;
 
     const before = Math.sqrt(target.vel.x ** 2 + target.vel.y ** 2 + target.vel.z ** 2);
     const res = eng.deployLaser('t');
@@ -143,13 +144,14 @@ describe('cleanup tools', () => {
     addBody(eng, target);
     addBody(eng, station);
     eng.power.battery = 500;
+    eng.stats.score = 500;
 
     const res = eng.deployLaser('t');
 
     expect(res.ok).toBe(true);
     expect(target.removed).toBe(true);
     expect(eng.stats.removals).toBe(1);
-    expect(eng.stats.score).toBe(10);
+    expect(eng.stats.score).toBe(510);
     expect(eng.stats.laserShots).toBe(1);
   });
 
@@ -159,6 +161,7 @@ describe('cleanup tools', () => {
     const station = makeBody('laser-station', [EARTH_RADIUS + 620, 0, 0], [0, 7.6, 0], { type: 'SATELLITE', radius: 5, protected: true });
     addBody(eng, station);
     eng.power.battery = 500;
+    eng.stats.score = 500;
 
     const res = eng.deployLaser('laser-station');
     expect(res.ok).toBe(false);
@@ -198,6 +201,7 @@ describe('cleanup tools', () => {
     addBody(eng, target);
     addBody(eng, station);
     eng.power.battery = 30;
+    eng.stats.score = 500;
 
     const res = eng.deployLaser('t');
     expect(res.ok).toBe(false);
@@ -212,6 +216,7 @@ describe('cleanup tools', () => {
     const geo = makeBody('geo', [EARTH_RADIUS + 35786, 0, 0], [0, 3.07, 0], { dragBase: 4e-7 });
     addBody(eng, leo);
     addBody(eng, geo);
+    eng.stats.score = 500;
 
     expect(eng.deploySail('leo').ok).toBe(true);
     expect(leo.sail).toBe(true);
@@ -243,5 +248,184 @@ describe('cleanup tools', () => {
       }
     }
     expect(docked).toBe(true);
+  });
+});
+
+describe('tool unlocks', () => {
+  it('starts with only the ion tug available', () => {
+    const eng = new SimEngine();
+    const unlock = (t: ToolType) =>
+      eng.tools.find((x) => x.type === t)?.unlocked ?? false;
+    expect(unlock('ION_TUG')).toBe(true);
+    expect(unlock('LASER')).toBe(false);
+    expect(unlock('DRAG_SAIL')).toBe(false);
+    expect(unlock('MAGNETIC_SWEEP')).toBe(false);
+    expect(unlock('NET')).toBe(false);
+    expect(unlock('KINETIC')).toBe(false);
+  });
+
+  it('refuses to deploy a locked tool and explains the threshold', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    const r = EARTH_RADIUS + 400;
+    const v = Math.sqrt(398600.4418 / r);
+    addBody(eng, makeBody('t', [r, 0, 0], [0, v, 0]));
+    addBody(eng, makeBody('laser-station', [EARTH_RADIUS + 620, 0, 0], [0, 7.6, 0], { type: 'SATELLITE', radius: 5 }));
+
+    const res = eng.deployLaser('t');
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain('locked');
+    expect(eng.stats.laserShots).toBe(0);
+  });
+
+  it('deploy gates read the live score, and ticking marks the tool unlocked', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    const r = EARTH_RADIUS + 400;
+    const v = Math.sqrt(398600.4418 / r);
+    addBody(eng, makeBody('t', [r, 0, 0], [0, v, 0]));
+    addBody(eng, makeBody('laser-station', [EARTH_RADIUS + 620, 0, 0], [0, 7.6, 0], { type: 'SATELLITE', radius: 5 }));
+    const laser = eng.tools.find((x) => x.type === 'LASER')!;
+
+    eng.stats.score = 100;
+    expect(eng.deployLaser('t').ok).toBe(true);
+    expect(laser.unlocked).toBe(false);
+
+    eng.tick();
+    expect(laser.unlocked).toBe(true);
+    expect(eng.events.some((e) => e.kind === 'TOOL_UNLOCKED')).toBe(true);
+  });
+
+  it('unlocks stay sticky even if score later drops', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    const laser = eng.tools.find((x) => x.type === 'LASER')!;
+    eng.stats.score = 500;
+    eng.tick();
+    expect(laser.unlocked).toBe(true);
+    eng.stats.score = -50;
+    eng.tick();
+    expect(laser.unlocked).toBe(true);
+  });
+});
+
+describe('magnetic sweep', () => {
+  it('marks nearby debris as cleanup targets, pulls them down, and drains battery', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    eng.power.panelAngle = 0; // normal ~ (1, 0, 0)
+    eng.power.sunAngle = Math.PI; // sun anti-aligned → no solar charging
+    const r = EARTH_RADIUS + 600;
+    const v = Math.sqrt(398600.4418 / r);
+    const anchor = makeBody('anchor', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 });
+    const debris = makeBody('d', [r + 60, 0, 0], [0, v, 0], { radius: 1 });
+    addBody(eng, anchor);
+    addBody(eng, debris);
+    eng.power.battery = BATTERY_MAX;
+    eng.stats.battery = BATTERY_MAX;
+    const before = eng.power.battery;
+
+    expect(eng.deploySweep('anchor').ok).toBe(true);
+    expect(eng.sweeps.length).toBe(1);
+
+    const startAlt = Math.sqrt(debris.pos.x ** 2 + debris.pos.y ** 2 + debris.pos.z ** 2);
+    let marked = false;
+    for (let i = 0; i < 60 && eng.sweeps.length > 0; i++) {
+      eng.tick();
+      if (debris.toolTarget) marked = true;
+    }
+    expect(marked).toBe(true);
+    expect(eng.sweeps.length).toBe(0);
+    expect(eng.tools.find((x) => x.type === 'MAGNETIC_SWEEP')?.status).toBe('COOLDOWN');
+    expect(eng.power.battery).toBeLessThan(before - 100);
+    const endAlt = Math.sqrt(debris.pos.x ** 2 + debris.pos.y ** 2 + debris.pos.z ** 2);
+    expect(endAlt).toBeLessThan(startAlt);
+  });
+
+  it('refuses a second sweep while one is active', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    const r = EARTH_RADIUS + 600;
+    const v = Math.sqrt(398600.4418 / r);
+    addBody(eng, makeBody('a', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 }));
+    addBody(eng, makeBody('b', [r + 10, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 }));
+
+    expect(eng.deploySweep('a').ok).toBe(true);
+    const second = eng.deploySweep('b');
+    expect(second.ok).toBe(false);
+    expect(second.reason).toContain('already active');
+  });
+});
+
+describe('net launcher', () => {
+  it('captures every debris fragment within range and scores', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    const r = EARTH_RADIUS + 500;
+    const v = Math.sqrt(398600.4418 / r);
+    const anchor = makeBody('anchor', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 });
+    addBody(eng, anchor);
+    for (let i = 0; i < 4; i++) {
+      addBody(eng, makeBody(`d${i}`, [r + i * 5, 0, 0], [0, v, 0], { radius: 1 }));
+    }
+
+    const res = eng.deployNet('anchor');
+    expect(res.ok).toBe(true);
+    expect(eng.stats.removals).toBe(4);
+    expect(eng.stats.score).toBe(540);
+    expect(eng.bodies.filter((b) => !b.removed && b.type === 'DEBRIS').length).toBe(0);
+    expect(eng.power.battery).toBeCloseTo(800 - 60, 6);
+  });
+
+  it('leaves debris outside the net radius untouched', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    const r = EARTH_RADIUS + 500;
+    const v = Math.sqrt(398600.4418 / r);
+    addBody(eng, makeBody('anchor', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 }));
+    addBody(eng, makeBody('far', [r + 2000, 0, 0], [0, v, 0], { radius: 1 }));
+
+    expect(eng.deployNet('anchor').ok).toBe(true);
+    expect(eng.stats.removals).toBe(0);
+    expect(eng.bodies.find((b) => b.id === 'far')?.removed).not.toBe(true);
+  });
+});
+
+describe('kinetic rod', () => {
+  it('shatters a satellite into fast-decaying fragments and scores', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    const r = EARTH_RADIUS + 500;
+    const v = Math.sqrt(398600.4418 / r);
+    const sat = makeBody('sat', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', mass: 2 });
+    addBody(eng, sat);
+
+    const res = eng.deployKinetic('sat');
+    expect(res.ok).toBe(true);
+    expect(sat.removed).toBe(true);
+    expect(eng.stats.removals).toBe(1);
+    expect(eng.stats.score).toBe(510);
+    const frags = eng.bodies.filter((b) => !b.removed && b.type === 'DEBRIS');
+    expect(frags.length).toBe(3);
+    expect(frags.every((f) => f.toolTarget)).toBe(true);
+    expect(eng.power.battery).toBeCloseTo(800 - 50, 6);
+  });
+
+  it('refuses debris targets', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    const r = EARTH_RADIUS + 500;
+    const v = Math.sqrt(398600.4418 / r);
+    addBody(eng, makeBody('d', [r, 0, 0], [0, v, 0], { radius: 1 }));
+
+    const res = eng.deployKinetic('d');
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain('large objects');
   });
 });

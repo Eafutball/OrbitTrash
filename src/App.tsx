@@ -3,6 +3,7 @@ import { Canvas } from '@react-three/fiber';
 import { simEngine } from './store/simulationStore';
 import { useSimStore } from './store/simulationStore';
 import { initAudio } from './utils/audio';
+import type { ToolType } from './types';
 import { Scene } from './components/three/Scene';
 import { TopBar } from './components/HUD/TopBar';
 import { ToolPalette } from './components/HUD/ToolPalette';
@@ -12,6 +13,10 @@ import { Notifications } from './components/HUD/Notifications';
 import { MissionPanel } from './components/HUD/MissionPanel';
 import { HelpModal } from './components/HelpModal';
 import { VirtualJoystick } from './components/VirtualJoystick';
+
+function isUnlocked(type: ToolType): boolean {
+  return simEngine.tools.find((x) => x.type === type)?.unlocked ?? false;
+}
 
 function useKeyboard() {
   useEffect(() => {
@@ -38,10 +43,19 @@ function useKeyboard() {
           st.setActiveTool('ION_TUG');
           break;
         case '2':
-          st.setActiveTool('LASER');
+          if (isUnlocked('LASER')) st.setActiveTool('LASER');
           break;
         case '3':
-          st.setActiveTool('DRAG_SAIL');
+          if (isUnlocked('DRAG_SAIL')) st.setActiveTool('DRAG_SAIL');
+          break;
+        case '4':
+          if (isUnlocked('MAGNETIC_SWEEP')) st.setActiveTool('MAGNETIC_SWEEP');
+          break;
+        case '5':
+          if (isUnlocked('NET')) st.setActiveTool('NET');
+          break;
+        case '6':
+          if (isUnlocked('KINETIC')) st.setActiveTool('KINETIC');
           break;
         case ' ':
           e.preventDefault();

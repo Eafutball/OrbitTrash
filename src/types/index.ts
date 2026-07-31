@@ -1,5 +1,11 @@
 export type BodyType = 'DEBRIS' | 'SATELLITE' | 'INACTIVE_SATELLITE';
-export type ToolType = 'ION_TUG' | 'LASER' | 'DRAG_SAIL';
+export type ToolType =
+  | 'ION_TUG'
+  | 'LASER'
+  | 'DRAG_SAIL'
+  | 'MAGNETIC_SWEEP'
+  | 'NET'
+  | 'KINETIC';
 export type ToolStatus = 'AVAILABLE' | 'DEPLOYING' | 'COOLDOWN' | 'USED';
 export type MissionStatus = 'ACTIVE' | 'SUCCESS' | 'FAILED';
 
@@ -7,6 +13,7 @@ export type EventKind =
   | 'COLLISION'
   | 'KESSLER'
   | 'TOOL_DEPLOYED'
+  | 'TOOL_UNLOCKED'
   | 'OBJECT_REMOVED'
   | 'MISSION_SUCCESS'
   | 'MISSION_FAILED'
@@ -65,6 +72,10 @@ export interface ToolState {
   energy: number;
   energyMax: number;
   description: string;
+  /** Score required before this tool can be used (0 = available from the start). */
+  unlockAt: number;
+  /** True once the score threshold has been crossed this mission (sticky). */
+  unlocked: boolean;
 }
 
 export interface TugEntity {
@@ -82,6 +93,17 @@ export interface BeamEntity {
   id: string;
   targetId: string;
   t: number;
+  dur: number;
+}
+
+/** Active area-effect field (magnetic sweep) anchored to an orbiting body. */
+export interface SweepEntity {
+  id: string;
+  targetId: string;
+  pos: Vec3;
+  vel: Vec3;
+  radius: number;
+  timer: number;
   dur: number;
 }
 

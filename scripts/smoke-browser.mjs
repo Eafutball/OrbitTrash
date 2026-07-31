@@ -65,13 +65,14 @@ try {
   if (!hudText.includes('Reduce debris from')) throw new Error('Mission objective missing');
   if (!/Battery\s*\d+%/.test(hudText)) throw new Error('Battery meter missing');
   if (!hudText.includes('ACTIVE')) throw new Error('Mission status missing');
+  if (!hudText.includes('Unlocks at')) throw new Error('Tool unlock progression missing');
 
   const canvasCount = await page.locator('canvas').count();
   if (canvasCount < 1) throw new Error('No canvas rendered');
 
   await page.screenshot({ path: 'screenshots/shots-next.png' });
 
-  await page.keyboard.press('2');
+  await page.keyboard.press('1');
   await wait(300);
 
   let deployed = false;
@@ -88,7 +89,7 @@ try {
   }
 
   const afterClick = (await page.locator('body').textContent()) ?? '';
-  if (!deployed && !afterClick.includes('Laser ablation')) {
+  if (!deployed && !afterClick.includes('Ion tug dispatched') && !afterClick.includes('Ion tug is busy')) {
     throw new Error('No deploy feedback after clicking debris');
   }
 
