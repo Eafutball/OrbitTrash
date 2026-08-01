@@ -48,10 +48,8 @@ body {
 }
 
 .glass-panel {
-  background: rgba(10, 14, 28, 0.82);
+  background: rgba(10, 14, 28, 0.92);
   border: 1px solid rgba(90, 160, 255, 0.22);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow:
     0 8px 32px rgba(0, 0, 0, 0.45),
     inset 0 0 24px rgba(53, 208, 255, 0.03);

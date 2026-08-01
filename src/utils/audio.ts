@@ -95,17 +95,13 @@ export const audio = {
   blip(): void {
     tone(880, 0.07, 'sine', 0.15, 1320);
   },
-  laser(): void {
-    tone(2400, 0.12, 'square', 0.12, 320);
-    noise(0.1, 4000, 0.08, 'highpass');
+  arm(): void {
+    tone(1400, 0.15, 'triangle', 0.1, 520);
+    noise(0.12, 2600, 0.08, 'bandpass');
   },
-  tug(): void {
-    tone(95, 0.35, 'sawtooth', 0.1, 70);
-    tone(142, 0.35, 'sine', 0.06);
-  },
-  sail(): void {
-    noise(0.5, 700, 0.12, 'bandpass');
-    tone(420, 0.5, 'sine', 0.05, 120);
+  collect(): void {
+    tone(1100, 0.12, 'square', 0.06, 880);
+    tone(1760, 0.1, 'sine', 0.05, 660);
   },
   sweep(): void {
     tone(160, 0.8, 'sawtooth', 0.07, 90);
@@ -115,9 +111,14 @@ export const audio = {
     noise(0.4, 1400, 0.12, 'bandpass');
     tone(760, 0.3, 'sine', 0.07, 420);
   },
-  kinetic(): void {
-    noise(0.5, 2400, 0.2, 'highpass');
-    tone(220, 0.4, 'square', 0.14, 60);
+  harpoon(): void {
+    noise(0.25, 1800, 0.14, 'highpass');
+    tone(300, 0.5, 'sine', 0.1, 90);
+  },
+  drone(): void {
+    noise(0.5, 2400, 0.1, 'bandpass');
+    tone(240, 0.5, 'sawtooth', 0.05, 120);
+    tone(360, 0.4, 'sine', 0.04, 180);
   },
   unlock(): void {
     tone(523, 0.12, 'triangle', 0.14);

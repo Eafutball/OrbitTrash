@@ -1,68 +1,74 @@
-import type { ToolType } from '../../types';
+import type { ToolState, ToolType } from '../../types';
 import { useSimStore } from '../../store/simulationStore';
 import { useSimSnapshot } from '../../hooks/useSimSnapshot';
 import {
-  LASER_SHOT_COST,
-  SAIL_DEPLOY_COST,
-  NET_COST,
-  KINETIC_COST,
-  SWEEP_POWER_DRAW,
+  COLLECTOR_COST,
+  ARM_COST_LEVELS,
+  SWEEP_COST_LEVELS,
+  SWEEP_RADIUS_LEVELS,
+  NET_COST_LEVELS,
+  NET_CAPACITY_LEVELS,
+  HARPOON_COST,
+  DRONE_COST_LEVELS,
+  DRONE_RADIUS_LEVELS,
 } from '../../simulation/engine';
 
 const TOOL_META: Record<
   ToolType,
   { key: string; color: string; icon: string; short: string }
 > = {
-  ION_TUG: {
+  FRAGMENT_COLLECTOR: {
     key: '1',
     color: '#35d0ff',
-    icon: '⚡',
-    short: 'Tug',
+    icon: '⛏️',
+    short: 'Collector',
   },
-  LASER: {
+  ROBOTIC_ARM: {
     key: '2',
-    color: '#ff4d5e',
-    icon: '◎',
-    short: 'Laser',
-  },
-  DRAG_SAIL: {
-    key: '3',
-    color: '#b8d8ff',
-    icon: '◇',
-    short: 'Sail',
+    color: '#39ffa0',
+    icon: '✋',
+    short: 'Arm',
   },
   MAGNETIC_SWEEP: {
-    key: '4',
+    key: '3',
     color: '#b18cff',
     icon: '◉',
     short: 'Sweep',
   },
   NET: {
-    key: '5',
-    color: '#39ffa0',
+    key: '4',
+    color: '#35d0ff',
     icon: '◍',
     short: 'Net',
   },
-  KINETIC: {
-    key: '6',
+  HARPOON: {
+    key: '5',
     color: '#ffb347',
-    icon: '▮',
-    short: 'Kinetic',
+    icon: '🪝',
+    short: 'Harpoon',
+  },
+  CLEANUP_DRONE: {
+    key: '6',
+    color: '#ff8ad4',
+    icon: '🚀',
+    short: 'Drone',
   },
 };
 
-function batteryText(type: ToolType): string {
-  switch (type) {
+function costText(tool: ToolState): string {
+  switch (tool.type) {
+    case 'FRAGMENT_COLLECTOR':
+      return `−${COLLECTOR_COST} battery / capture`;
+    case 'ROBOTIC_ARM':
+      return `−${ARM_COST_LEVELS[tool.level - 1]} battery`;
     case 'MAGNETIC_SWEEP':
-      return `−${SWEEP_POWER_DRAW}/s battery`;
+      return `−${SWEEP_COST_LEVELS[tool.level - 1]} battery · ${SWEEP_RADIUS_LEVELS[tool.level - 1]} km`;
     case 'NET':
-      return `−${NET_COST} battery`;
-    case 'KINETIC':
-      return `−${KINETIC_COST} battery`;
-    case 'DRAG_SAIL':
-      return `−${SAIL_DEPLOY_COST} battery / deploy`;
-    default:
-      return '';
+      return `−${NET_COST_LEVELS[tool.level - 1]} battery · ${NET_CAPACITY_LEVELS[tool.level - 1]} frags`;
+    case 'HARPOON':
+      return `−${HARPOON_COST} battery`;
+    case 'CLEANUP_DRONE':
+      return `−${DRONE_COST_LEVELS[tool.level - 1]} battery · ${DRONE_RADIUS_LEVELS[tool.level - 1]} km`;
   }
 }
 
@@ -73,7 +79,7 @@ export function ToolPalette() {
 
   return (
     <div
-      className="glass-panel pointer-events-auto flex flex-col gap-2 rounded-xl p-2 w-40"
+      className="glass-panel pointer-events-auto flex flex-col gap-2 rounded-xl p-2 w-44"
       role="group"
       aria-label="Cleanup tools"
     >
@@ -88,8 +94,11 @@ export function ToolPalette() {
           tool.cooldown > 0 ? Math.max(0, tool.cooldownLeft / tool.cooldown) : 0;
         const busy = tool.status === 'COOLDOWN' || tool.status === 'DEPLOYING';
         const used = tool.status === 'USED';
-        const sweepActive = tool.type === 'MAGNETIC_SWEEP' && tool.status === 'DEPLOYING';
         const unlockPct = tool.unlockAt > 0 ? Math.min(100, (stats.score / tool.unlockAt) * 100) : 100;
+        const maxed = tool.level >= tool.maxLevel;
+        const nextUpgrade = tool.upgradeAt[tool.level - 1];
+        const upgradePct =
+          nextUpgrade != null ? Math.min(100, (stats.score / nextUpgrade) * 100) : 100;
 
         return (
           <button
@@ -112,9 +121,16 @@ export function ToolPalette() {
                 </span>
                 {tool.label}
               </span>
-              <kbd className="rounded border border-slate-600 px-1 text-[10px] text-slate-400">
-                {meta.key}
-              </kbd>
+              <span className="flex items-center gap-1">
+                {!locked && tool.maxLevel > 1 && (
+                  <span className="rounded bg-slate-700/60 px-1 text-[10px] font-semibold text-orbit-cyan">
+                    Lv {tool.level}
+                  </span>
+                )}
+                <kbd className="rounded border border-slate-600 px-1 text-[10px] text-slate-400">
+                  {meta.key}
+                </kbd>
+              </span>
             </div>
             {locked ? (
               <div className="mt-1.5">
@@ -137,21 +153,14 @@ export function ToolPalette() {
                   {tool.description}
                 </p>
                 <div className="mt-1.5 flex items-center justify-between gap-2">
-                  {tool.type === 'LASER' ? (
-                    <span className="font-mono text-[11px] text-orbit-red">
-                      {stats.laserShots} shots · −{LASER_SHOT_COST} battery
-                    </span>
-                  ) : tool.type === 'ION_TUG' ? (
-                    <span className="font-mono text-[11px] text-orbit-cyan">
-                      Fuel {Math.round(tool.energy)}/{tool.energyMax}
+                  {tool.type === 'ROBOTIC_ARM' ? (
+                    <span className="font-mono text-[11px] text-orbit-green">
+                      {stats.captures} captures · {costText(tool)}
                     </span>
                   ) : (
-                    <span className="text-[10px] text-slate-500">{batteryText(tool.type)}</span>
+                    <span className="text-[10px] text-slate-500">{costText(tool)}</span>
                   )}
-                  {sweepActive && (
-                    <span className="font-mono text-[11px] text-orbit-violet">active</span>
-                  )}
-                  {busy && !sweepActive && (
+                  {busy && (
                     <span className="font-mono text-[11px] text-orbit-amber">
                       {Math.max(1, Math.ceil(tool.cooldownLeft))}s
                     </span>
@@ -160,9 +169,22 @@ export function ToolPalette() {
                     <span className="font-mono text-[11px] text-slate-500">depleted</span>
                   )}
                 </div>
+                {!maxed && (
+                  <div className="mt-1.5">
+                    <p className="text-[10px] font-semibold text-slate-500">
+                      Upgrade {nextUpgrade} pts → Lv {tool.level + 1}
+                    </p>
+                    <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-700/60">
+                      <div
+                        className="h-full rounded-full bg-orbit-cyan/70 transition-[width] duration-300"
+                        style={{ width: `${upgradePct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </>
             )}
-            {busy && !sweepActive && (
+            {busy && (
               <div
                 className="absolute bottom-0 left-0 h-0.5 bg-orbit-amber/70"
                 style={{ width: `${(1 - cooldownPct) * 100}%` }}

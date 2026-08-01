@@ -6,7 +6,6 @@ import type {
   SimulationStats,
   ToolState,
   ToolType,
-  TugEntity,
   Vec3,
 } from '../types';
 import type { SimEngine } from './engine';
@@ -24,7 +23,7 @@ export interface RenderTug {
   id: string;
   pos: Vec3;
   vel: Vec3;
-  state: TugEntity['state'];
+  state: string;
   fuel: number;
 }
 
@@ -92,24 +91,11 @@ export function buildRenderState(e: SimEngine): RenderState {
     radii[i] = b.radius;
     let f = FLAG_ALIVE;
     f |= (b.type === 'DEBRIS' ? 0 : b.type === 'SATELLITE' ? 1 : 2) << FLAG_TYPE_SHIFT;
-    if (b.sail) f |= FLAG_SAIL;
     if (b.id === 'laser-station') f |= FLAG_STATION;
-    if (b.tug) f |= FLAG_TOWED;
     flags[i] = f;
-    sailGrow[i] = Math.min(1, b.sailAge / 30);
   }
 
   const tugs: RenderTug[] = [];
-  for (const tug of e.tugs) {
-    if (tug.state === 'IDLE') continue;
-    tugs.push({
-      id: tug.id,
-      pos: { ...tug.pos },
-      vel: { ...tug.vel },
-      state: tug.state,
-      fuel: tug.fuel,
-    });
-  }
 
   const station = e.bodyIndex.get('laser-station');
   const beams: RenderBeam[] = [];
@@ -130,14 +116,6 @@ export function buildRenderState(e: SimEngine): RenderState {
   }
 
   const sweeps: RenderSweep[] = [];
-  for (const sw of e.sweeps) {
-    sweeps.push({
-      pos: { ...sw.pos },
-      radius: sw.radius,
-      t: sw.timer,
-      dur: sw.dur,
-    });
-  }
 
   return {
     positions,

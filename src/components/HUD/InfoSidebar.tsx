@@ -62,7 +62,7 @@ export function InfoSidebar() {
                 className="text-[11px] font-semibold uppercase tracking-wider"
                 style={{ color: TYPE_COLOR[body.type] }}
               >
-                {body.id === 'laser-station' ? 'Tool Platform' : TYPE_LABEL[body.type]}
+                {body.id === 'laser-station' ? 'Cleanup Station' : TYPE_LABEL[body.type]}
               </span>
             </div>
             <button
@@ -85,8 +85,6 @@ export function InfoSidebar() {
                 <span style={{ color: riskOf(body).color }}>{riskOf(body).label}</span>
               }
             />
-            {body.sail && <Row label="Status" value="🪂 Drag sail" />}
-            {body.tug && <Row label="Status" value="🔗 Being towed" />}
             {body.toolTarget && body.type === 'DEBRIS' && (
               <Row label="Status" value="Cleanup engaged" />
             )}
@@ -96,7 +94,7 @@ export function InfoSidebar() {
               ? 'Fragments like this threaten active satellites. Select a cleanup tool on the left, then click to deploy on this object.'
               : body.type === 'SATELLITE'
                 ? 'A functioning spacecraft. Protect these — losing one costs points and creates debris.'
-                : 'An abandoned spacecraft. It can still collide: tow it down with an ion tug or give it a drag sail.'}
+                : 'An abandoned spacecraft. It can still collide: capture it with the robotic arm or pull it down with a harpoon tether.'}
           </p>
         </>
       ) : (
@@ -121,10 +119,11 @@ export function InfoSidebar() {
           <div className="mt-1 rounded-lg bg-black/30 px-2 py-1.5 text-[11px] leading-snug text-slate-300">
             <span className="font-semibold text-orbit-cyan">How to play:</span>{' '}
             pick a tool (keys 1–6), then click debris in orbit to deploy it. You
-            start with the ion tug — earn score to unlock the laser, drag sail,
-            and the area-based magnetic sweep, net, and kinetic rod. Laser, net,
-            and kinetic cost battery; the sweep and tug drain it over time. Solar
-            storms raise LEO drag and dim your panels. Space pauses, Esc deselects.
+            start with the fragment collector — score unlocks the robotic arm,
+            magnetic sweep, capture net, harpoon tether, and cleanup drone, and
+            also upgrades your tools so they clean faster, cheaper, and with
+            shorter cooldowns. Every tool costs battery; solar storms raise LEO
+            drag and dim your panels. Space pauses, Esc deselects.
           </div>
         </>
       )}

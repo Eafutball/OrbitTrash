@@ -89,7 +89,12 @@ try {
   }
 
   const afterClick = (await page.locator('body').textContent()) ?? '';
-  if (!deployed && !afterClick.includes('Ion tug dispatched') && !afterClick.includes('Ion tug is busy')) {
+  if (
+    !deployed &&
+    !afterClick.includes('Fragment collector captured') &&
+    !afterClick.includes('Fragment collector is retracting') &&
+    !afterClick.includes('Cannot target')
+  ) {
     throw new Error('No deploy feedback after clicking debris');
   }
 

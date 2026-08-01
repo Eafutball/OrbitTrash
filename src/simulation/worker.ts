@@ -9,8 +9,19 @@ const engine = new SimEngine();
 let sentEvents = 0;
 
 function postRender(): void {
-  const msg: WorkerMessage = { type: 'RENDER', state: buildRenderState(engine) };
-  self.postMessage(msg);
+  const state = buildRenderState(engine);
+  const msg: WorkerMessage = { type: 'RENDER', state };
+  // Zero-copy: transfer the typed-array buffers instead of structured-cloning
+  // ~87 KB per frame on the main thread.
+  self.postMessage(
+    msg,
+    [
+      state.positions.buffer,
+      state.flags.buffer,
+      state.radii.buffer,
+      state.sailGrow.buffer,
+    ],
+  );
 }
 
 function postFull(): void {
@@ -58,9 +69,9 @@ setInterval(() => {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   engine.step(dt);
-  postRender();
-}, 16);
+  if (!engine.paused) postRender();
+}, 33);
 
-setInterval(postFull, 100);
+setInterval(postFull, 400);
 
 export {};

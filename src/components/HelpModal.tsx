@@ -3,52 +3,58 @@ import { simEngine } from '../store/simulationStore';
 
 const TOOL_DETAILS = [
   {
-    name: 'Ion Tug',
+    name: 'Fragment Collector',
     key: '1',
     color: '#35d0ff',
     unlockAt: 0,
-    desc: 'Docks with a single object and tows it into a decaying orbit. Fuel-limited and mass-sensitive: light fragments fall fast, heavy derelicts drain propellant. Consumes battery while thrusting.',
-    real: 'Inspired by missions like Astroscale ELSA-d and ESA CleanSpace: robotic tugs that grab dead satellites and drag them down.',
+    desc: 'Instantly captures and removes a single small debris fragment. Cheap (5 battery) and fast to reuse — the everyday workhorse for picking shrapnel off active orbits.',
+    real: 'Mirrors missions like ESA ClearSpace-1: a robotic chaser grabs a single piece of debris and drags it into the atmosphere.',
+    upgrades: 'Lv 2 @ 150 pts — 2.5s cooldown · Lv 3 @ 450 pts — 2s cooldown',
   },
   {
-    name: 'Laser Ablation',
+    name: 'Robotic Arm',
     key: '2',
-    color: '#ff4d5e',
+    color: '#39ffa0',
     unlockAt: 30,
-    desc: 'Fires a focused beam from the OrbitTrash Laser Array, instantly vaporizing small debris fragments and ablating larger satellites toward reentry. Fast and remote, but each shot costs 40 battery units. The array is indestructible — it never breaks.',
-    real: 'NASA/ESA have studied ground- and space-based lasers that ablate material to change a fragment’s orbit without physical contact.',
-  },
-  {
-    name: 'Drag Sail',
-    key: '3',
-    color: '#b8d8ff',
-    unlockAt: 60,
-    desc: 'Unfurls a large sail that catches residual atmosphere in LEO, sharply accelerating orbital decay. Costs battery, single-use per object, LEO only.',
-    real: 'Demonstrated by NanoSail-D and missions like the RemoveDEBRIS sail: passive drag can deorbit small payloads in months instead of decades.',
+    desc: 'Precision capture from the OrbitTrash Cleanup Station: the arm reaches out, grabs any single object — fragment, satellite, or derelict — and removes it instantly. Surgical, but needs battery and time to retract between grabs.',
+    real: 'Robot-arm capture is the workhorse of planned ADR: grapple the object, then tumble it into the atmosphere (e.g. Astroscale and ClearSpace concepts).',
+    upgrades: 'Lv 2 @ 250 pts — 30 battery, 6s cooldown · Lv 3 @ 500 pts — 20 battery, 4s cooldown',
   },
   {
     name: 'Magnetic Sweep',
-    key: '4',
+    key: '3',
     color: '#b18cff',
-    unlockAt: 120,
-    desc: 'An area-effect field anchored to any object that drags every debris fragment within a wide radius (900 km) down toward reentry while active. Drains battery continuously, so keep the panels in sunlight.',
+    unlockAt: 60,
+    desc: 'An EM pulse anchored to any object that instantly removes every small debris fragment within a wide radius. The fastest way to clear a shrapnel cloud — save it for busy orbits.',
     real: 'Electrodynamic tethers and magnetic plasma sweeps have been proposed to steer conductive debris without contact.',
+    upgrades: 'Lv 2 @ 350 pts — 1100 km radius · Lv 3 @ 600 pts — 1300 km radius, 35 battery',
   },
   {
-    name: 'Net Launcher',
-    key: '5',
-    color: '#39ffa0',
-    unlockAt: 200,
-    desc: 'Area capture: fires an expanding net that snares every small debris fragment within a large radius (700 km) and burns them up on the spot. Costs 60 battery per shot.',
+    name: 'Capture Net',
+    key: '4',
+    color: '#35d0ff',
+    unlockAt: 120,
+    desc: 'Area capture: fires an expanding net that snares up to a dozen small debris fragments within a large radius and removes them instantly. Great coverage, capped by the net’s capacity.',
     real: 'ESA’s e.Deorbit and RemoveDEBRIS projects tested net capture of derelict spacecraft in orbit.',
+    upgrades: 'Lv 2 @ 400 pts — snares 18 fragments · Lv 3 @ 650 pts — snares 24, 30 battery',
   },
   {
-    name: 'Kinetic Rod',
-    key: '6',
+    name: 'Harpoon Tether',
+    key: '5',
     color: '#ffb347',
+    unlockAt: 200,
+    desc: 'A tethered harpoon spears a single large satellite or derelict and hauls it out of orbit instantly. Built for big targets — use the robotic arm for small fragments.',
+    real: 'ESA’s RemoveDEBRIS flight-tested a harpoon that can spear and reel in a full-sized derelict spacecraft.',
+    upgrades: 'Lv 2 @ 550 pts — 20s cooldown · Lv 3 @ 850 pts — 15s cooldown',
+  },
+  {
+    name: 'Cleanup Drone',
+    key: '6',
+    color: '#ff8ad4',
     unlockAt: 300,
-    desc: 'Smash a satellite or derelict with an orbital kinetic rod. Shatters it into a few fragments with boosted drag that decay fast, plus a small shockwave that nudges nearby debris. Costs 50 battery.',
-    real: 'Kinetic energy impactors — “rods from god” — are the bluntest tool in the box, the same physics as anti-satellite weapons but aimed at cleaning up.',
+    desc: 'Deploys a drone swarm that instantly removes every object within a huge radius. The ultimate cleaning tool — when a storm is raging, this turns extra drag into a mass cleanup.',
+    real: 'Multi-robot ADR swarms (like the planned REACCH mission) would sweep entire debris belts autonomously.',
+    upgrades: 'Lv 2 @ 750 pts — 2500 km radius · Lv 3 @ 1100 pts — 3000 km radius, 60 battery',
   },
 ];
 
@@ -57,6 +63,7 @@ export function HelpModal() {
   const setHelpOpen = useSimStore((s) => s.setHelpOpen);
   const reducedMotion = useSimStore((s) => s.reducedMotion);
   const toggleReducedMotion = useSimStore((s) => s.toggleReducedMotion);
+  const records = useSimStore((s) => s.records);
 
   if (!helpOpen) return null;
 
@@ -94,27 +101,29 @@ export function HelpModal() {
         </p>
 
         <h3 className="mt-4 text-xs font-bold uppercase tracking-widest text-orbit-amber">
-          Research tree — unlock tools with score
+          Research tree — unlock tools, then upgrade them
         </h3>
         <p className="mt-1 text-xs leading-relaxed text-slate-300">
-          You start with the ion tug. Every object you deorbit earns points, and
-          reaching score milestones unlocks more capable technology: the laser,
-          drag sail, and then the area-based magnetic sweep, net launcher, and
-          kinetic rod. Unlocks are permanent for the mission, so momentum pays off
-          twice — clean faster to unlock faster.
+          You start with the fragment collector. Every object you clean up earns
+          points, and score milestones do two things: they unlock more cleaning
+          technology (robotic arm, magnetic sweep, capture net, harpoon tether,
+          cleanup drone) and they automatically <em>upgrade</em> every tool
+          already in your hands — bigger nets, wider sweeps, lower battery costs,
+          shorter cooldowns. Unlocks are permanent for the mission, so momentum
+          pays off twice — clean faster to unlock and upgrade faster.
         </p>
 
         <h3 className="mt-4 text-xs font-bold uppercase tracking-widest text-orbit-cyan">
-          Power, fuel &amp; space weather
+          Power &amp; space weather
         </h3>
         <p className="mt-1 text-xs leading-relaxed text-slate-300">
           Your tools run on a shared battery charged by sun-facing solar panels —
-          charging waxes and wanes as the panels rotate. Laser shots cost 40,
-          sails 30, nets 60, and the magnetic sweep and ion tug drain battery
-          every second they run. The tug also burns <em>propellant</em>: towing
-          heavy objects spends it fast. Solar storms randomly expand the upper
-          atmosphere, multiplying LEO drag (great for deorbiting!) while dimming
-          your panels — an opportunity in disguise.
+          charging waxes and wanes as the panels rotate. Every cleaning action
+          costs battery: the fragment collector is nearly free, while the
+          robotic arm, sweep, net, harpoon, and drone are bigger draws. Solar
+          storms randomly expand the upper atmosphere, multiplying LEO drag
+          (great for deorbiting!) while dimming your panels — an opportunity in
+          disguise.
         </p>
 
         <h3 className="mt-4 text-xs font-bold uppercase tracking-widest text-orbit-green">
@@ -136,6 +145,11 @@ export function HelpModal() {
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">{tool.desc}</p>
               <p className="mt-1 text-[11px] italic leading-snug text-slate-500">{tool.real}</p>
+              {tool.upgrades && (
+                <p className="mt-1 text-[11px] font-semibold leading-snug text-orbit-cyan">
+                  {tool.upgrades}
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -155,7 +169,22 @@ export function HelpModal() {
           <li><kbd className="text-slate-400">Joystick</kbd> — camera (touch)</li>
         </ul>
 
-        <div className="mt-4 flex items-center justify-between border-t border-orbit-edge pt-3">
+        <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-orbit-edge pt-3 text-xs text-slate-300">
+          <div>
+            <span className="text-slate-500">Best score: </span>
+            <span className="font-mono text-orbit-green">{records.bestScore.toLocaleString('en-US')}</span>
+          </div>
+          <div>
+            <span className="text-slate-500">Best removals: </span>
+            <span className="font-mono text-orbit-orange">{records.bestRemovals.toLocaleString('en-US')}</span>
+          </div>
+          <div>
+            <span className="text-slate-500">Missions: </span>
+            <span className="font-mono text-white">{records.missionsWon}/{records.missionsPlayed} won</span>
+          </div>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between border-t border-orbit-edge pt-3">
           <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
             <input
               type="checkbox"

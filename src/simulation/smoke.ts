@@ -1,4 +1,4 @@
-import { SimEngine, BATTERY_MAX, TUG_FUEL_MAX } from './engine';
+import { SimEngine, BATTERY_MAX } from './engine';
 
 const eng = new SimEngine();
 let maxBodies = 0;
@@ -22,7 +22,7 @@ console.log('max alive bodies:', maxBodies);
 console.log('mission:', eng.mission.status, eng.mission.reason ?? '');
 console.log('battery:', minBattery.toFixed(1), '->', peakBattery.toFixed(1), '/', BATTERY_MAX);
 console.log('storms seen:', eng.stats.storms, 'active at end:', eng.stats.stormActive);
-console.log('tug fuel:', eng.stats.tugFuel.toFixed(1), '/', TUG_FUEL_MAX);
+console.log('captures:', eng.stats.captures, 'removals:', eng.stats.removals);
 console.log('energy used:', eng.stats.energyUsed.toFixed(1));
 console.log('stats:', JSON.stringify(eng.stats));
 console.log('events:', eng.events.length);

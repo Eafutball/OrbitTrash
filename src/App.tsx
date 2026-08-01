@@ -40,22 +40,22 @@ function useKeyboard() {
 
       switch (e.key) {
         case '1':
-          st.setActiveTool('ION_TUG');
+          st.setActiveTool('FRAGMENT_COLLECTOR');
           break;
         case '2':
-          if (isUnlocked('LASER')) st.setActiveTool('LASER');
+          if (isUnlocked('ROBOTIC_ARM')) st.setActiveTool('ROBOTIC_ARM');
           break;
         case '3':
-          if (isUnlocked('DRAG_SAIL')) st.setActiveTool('DRAG_SAIL');
-          break;
-        case '4':
           if (isUnlocked('MAGNETIC_SWEEP')) st.setActiveTool('MAGNETIC_SWEEP');
           break;
-        case '5':
+        case '4':
           if (isUnlocked('NET')) st.setActiveTool('NET');
           break;
+        case '5':
+          if (isUnlocked('HARPOON')) st.setActiveTool('HARPOON');
+          break;
         case '6':
-          if (isUnlocked('KINETIC')) st.setActiveTool('KINETIC');
+          if (isUnlocked('CLEANUP_DRONE')) st.setActiveTool('CLEANUP_DRONE');
           break;
         case ' ':
           e.preventDefault();

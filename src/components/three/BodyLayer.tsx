@@ -21,6 +21,10 @@ const DERELICT_COLOR = new THREE.Color('#ffb347');
 const STATION_COLOR = new THREE.Color('#b18cff');
 const TOWED_COLOR = new THREE.Color('#35d0ff');
 
+// Earth render radius is 1.0 (clouds at 1.013); add margin for the atmosphere shell.
+const OCCLUDER_R = 1.06;
+const OCCLUDER_R2 = OCCLUDER_R * OCCLUDER_R;
+
 export function BodyLayer() {
   const debrisRef = useRef<THREE.InstancedMesh>(null);
   const satRef = useRef<THREE.InstancedMesh>(null);
@@ -43,40 +47,76 @@ export function BodyLayer() {
 
   const matrix = useMemo(() => new THREE.Matrix4(), []);
   const color = useMemo(() => new THREE.Color(), []);
+  const camPos = useMemo(() => new THREE.Vector3(), []);
+  const camForward = useMemo(() => new THREE.Vector3(), []);
+  const toBody = useMemo(() => new THREE.Vector3(), []);
   const lastVersion = useRef(-1);
 
-  useFrame(() => {
+  useFrame((state) => {
     const debris = debrisRef.current;
     const sats = satRef.current;
     if (!debris || !sats) return;
 
+    const camera = state.camera;
+    camera.getWorldPosition(camPos);
+    camera.getWorldDirection(camForward);
+    const camLenSq = camPos.lengthSq();
+
+    const isCulled = (x: number, y: number, z: number): boolean => {
+      const to = toBody.set(x - camPos.x, y - camPos.y, z - camPos.z);
+      const toLenSq = to.lengthSq();
+      if (toLenSq < 1e-10) return false;
+      if (to.dot(camForward) <= 0) return true;
+      const inv = 1 / Math.sqrt(toLenSq);
+      const b = camPos.x * to.x * inv + camPos.y * to.y * inv + camPos.z * to.z * inv;
+      if (b > 0) {
+        const d2 = camLenSq - b * b;
+        if (d2 < OCCLUDER_R2 && b - Math.sqrt(OCCLUDER_R2 - d2) < Math.sqrt(toLenSq)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const r = simEngine.render;
     const { positions, flags, count } = r;
 
+    // Stable slots: every alive body keeps its scan position, so instance colors
+    // (updated only when the full mirror refreshes) stay aligned. Culled bodies
+    // keep their stale matrix (hidden behind the Earth or off-screen).
     let d = 0;
     let s = 0;
     for (let i = 0; i < count; i++) {
       const f = flags[i];
       if (!(f & FLAG_ALIVE)) continue;
-      const x = positions[i * 3] * SCENE_SCALE;
-      const y = positions[i * 3 + 1] * SCENE_SCALE;
-      const z = positions[i * 3 + 2] * SCENE_SCALE;
       const type = (f & FLAG_TYPE_MASK) >> FLAG_TYPE_SHIFT;
       if (type === 0) {
         if (d >= DEBRIS_MAX) {
           d++;
           continue;
         }
-        matrix.makeTranslation(x, y, z);
-        debris.setMatrixAt(d, matrix);
+        if (!isCulled(positions[i * 3] * SCENE_SCALE, positions[i * 3 + 1] * SCENE_SCALE, positions[i * 3 + 2] * SCENE_SCALE)) {
+          matrix.makeTranslation(
+            positions[i * 3] * SCENE_SCALE,
+            positions[i * 3 + 1] * SCENE_SCALE,
+            positions[i * 3 + 2] * SCENE_SCALE,
+          );
+          debris.setMatrixAt(d, matrix);
+        }
         d++;
       } else {
         if (s >= SAT_MAX) {
           s++;
           continue;
         }
-        matrix.makeTranslation(x, y, z);
-        sats.setMatrixAt(s, matrix);
+        if (!isCulled(positions[i * 3] * SCENE_SCALE, positions[i * 3 + 1] * SCENE_SCALE, positions[i * 3 + 2] * SCENE_SCALE)) {
+          matrix.makeTranslation(
+            positions[i * 3] * SCENE_SCALE,
+            positions[i * 3 + 1] * SCENE_SCALE,
+            positions[i * 3 + 2] * SCENE_SCALE,
+          );
+          sats.setMatrixAt(s, matrix);
+        }
         s++;
       }
     }

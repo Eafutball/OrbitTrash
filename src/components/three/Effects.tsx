@@ -54,7 +54,7 @@ export function Effects() {
   const beamMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: '#ff4d5e',
+        color: '#5cffb0',
         transparent: true,
         opacity: 1,
         blending: THREE.AdditiveBlending,
@@ -141,7 +141,7 @@ export function Effects() {
     if (tugs.instanceColor) tugs.instanceColor.needsUpdate = true;
     if (thrusters.instanceColor) thrusters.instanceColor.needsUpdate = true;
 
-    // Laser beams (start/end precomputed by the physics worker)
+    // Tool capture beams (start/end precomputed by the physics worker)
     let bIdx = 0;
     for (const beam of render.beams) {
       if (bIdx >= BEAM_MAX) break;
@@ -162,7 +162,7 @@ export function Effects() {
       matrix.compose(pos, quat, scale);
       beams.setMatrixAt(bIdx, matrix);
       const fade = 1 - beam.t / beam.dur;
-      beams.setColorAt(bIdx, color.setRGB(1, fade * 0.45, fade * 0.55));
+      beams.setColorAt(bIdx, color.setRGB(0.4 + fade * 0.4, 1, 0.85));
       bIdx++;
     }
     beams.count = Math.min(bIdx, BEAM_MAX);

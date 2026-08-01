@@ -7,23 +7,18 @@ import type {
   SimBody,
   SimEvent,
   SimulationStats,
-  SweepEntity,
   ToolState,
   ToolType,
-  TugEntity,
   Vec3,
   WeatherState,
 } from '../types';
 import {
-  clamp,
   copyVec,
   dist,
   dot,
   length,
-  normalize,
   rand,
   randInt,
-  sub,
   v3,
 } from '../utils/math';
 import { MissionFSM } from './fsm';
@@ -38,34 +33,37 @@ export const STEP = 4; // sim seconds per physics substep
 export const MAX_BODIES = 4096;
 export const SCENE_SCALE = 1 / EARTH_RADIUS;
 
-const TUG_ACCEL = 0.18; // km/s^2
-const TUG_DOCK_DIST = 1.5; // km — catch radius where docking completes
-const TUG_CLOSE_MAX = 1.5; // km/s max closing speed on final approach
-const TUG_APPROACH_K = 0.35; // 1/s — closing speed target per km of distance
-const LASER_NUDGE = 0.004; // km/s per shot
-const SAIL_DRAG_MULT = 60;
 const MIN_COLLISION_REL_SPEED = 1.0; // km/s — co-moving shrapnel does not collide
 
-// Magnetic sweep (area cleanup)
-export const SWEEP_RADIUS = 900; // km
-export const SWEEP_DUR = 90; // sim-seconds
-const SWEEP_MAX_PULL = 0.004; // km/s per sim-second at the field center
-export const SWEEP_POWER_DRAW = 1.8; // battery per sim-second
-const SWEEP_MIN_START_BATTERY = 25;
+// Fragment collector (single-piece instant removal)
+export const COLLECTOR_COST = 5; // battery per capture
+export const COLLECTOR_COOLDOWN_LEVELS = [3, 2.5, 2]; // sim-seconds per level
 
-// Net (area capture)
-export const NET_RADIUS = 700; // km
-const NET_MAX_CAPTURES = 12;
-export const NET_COST = 60;
+// Robotic arm (single-target capture & removal)
+export const ARM_COST_LEVELS = [40, 30, 20]; // battery per level
+export const ARM_COOLDOWN_LEVELS = [8, 6, 4]; // sim-seconds per level
 
-// Kinetic impactor (single-target shatter)
-export const KINETIC_COST = 50;
-const KINETIC_FRAGS = 3;
-const KINETIC_FRAG_DRAG = 18; // drag multiplier for shatter fragments
-const KINETIC_SHOCK_RADIUS = 300; // km — shockwave nudge radius
-const KINETIC_SHOCK_NUDGE = 0.002; // km/s retrograde kick at point-blank
+// Magnetic sweep (instant area removal of debris)
+export const SWEEP_RADIUS_LEVELS = [900, 1100, 1300]; // km per level
+export const SWEEP_COST_LEVELS = [45, 35, 30]; // battery per level
+export const SWEEP_COOLDOWN_LEVELS = [30, 25, 20]; // sim-seconds per level
 
-// Power & fuel
+// Capture net (area capture, capped)
+export const NET_RADIUS_LEVELS = [700, 800, 900]; // km per level
+export const NET_CAPACITY_LEVELS = [12, 18, 24]; // fragments snared per level
+export const NET_COST_LEVELS = [50, 40, 30]; // battery per level
+export const NET_COOLDOWN_LEVELS = [15, 12, 9]; // sim-seconds per level
+
+// Harpoon tether (single large-object removal)
+export const HARPOON_COST = 60; // battery per shot
+export const HARPOON_COOLDOWN_LEVELS = [25, 20, 15]; // sim-seconds per level
+
+// Cleanup drone (huge instant area removal of everything)
+export const DRONE_RADIUS_LEVELS = [2000, 2500, 3000]; // km per level
+export const DRONE_COST_LEVELS = [90, 75, 60]; // battery per level
+export const DRONE_COOLDOWN_LEVELS = [60, 45, 30]; // sim-seconds per level
+
+// Power
 export const BATTERY_MAX = 1000; // battery units
 export const BATTERY_START_FRACTION = 0.8;
 export const SOLAR_BASE = 1.6; // units per sim-second at perfect sun alignment
@@ -74,14 +72,6 @@ export const SUN_SPIN = 0.002; // rad per sim-second
 export const SOLAR_STORM_MULT = 0.6; // charging penalty while a storm is active
 export const POWER_LOW_FRACTION = 0.1;
 export const POWER_RESTORED_FRACTION = 0.5;
-export const LASER_SHOT_COST = 40;
-export const TUG_POWER_DRAW = 2.5; // battery units per sim-second while thrusting
-export const SAIL_DEPLOY_COST = 30;
-export const TUG_FUEL_MAX = 120;
-export const TUG_FUEL_RATE = 0.6; // fuel per sim-second of thrust
-export const TUG_FUEL_REGEN = 0.4; // fuel per sim-second while idle
-export const TUG_THRUST = 0.0018; // km/s per sim-second * (targetMass + TUG_MASS)
-export const TUG_MASS = 0.5; // t
 
 // Solar storms
 export const STORM_GAP_MIN = 80; // sim-seconds between storms
@@ -135,6 +125,10 @@ export function speedOf(body: SimBody): number {
 
 class SpatialHash {
   cellSize = 16;
+  /** Reusable buffer for the 27 neighborhood keys. */
+  readonly keyBuf: number[] = new Array(27);
+  /** Reusable buffer for gathered candidate indices. */
+  readonly candBuf: number[] = [];
   private cells = new Map<number, number[]>();
 
   clear(): void {
@@ -151,12 +145,12 @@ class SpatialHash {
     arr.push(idx);
   }
 
-  /** Indices of every body whose cell touches any of the given cell keys. */
-  gather(keys: number[]): number[] {
-    const out: number[] = [];
+  /** Fills `out` with indices of every body whose cell touches any of the given keys. */
+  gather(out: number[], keys: Iterable<number>): number[] {
+    out.length = 0;
     for (const k of keys) {
       const arr = this.cells.get(k);
-      if (arr) out.push(...arr);
+      if (arr) for (let j = 0; j < arr.length; j++) out.push(arr[j]);
     }
     return out;
   }
@@ -168,34 +162,31 @@ class SpatialHash {
     return ((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)) & 0x7fffffff;
   }
 
-  /** Keys of the 3x3x3 neighborhood around a point's cell. */
-  neighborKeysFor(x: number, y: number, z: number): number[] {
+  /** Writes the keys of the 3x3x3 neighborhood around a point's cell into `buf`. Returns the count. */
+  fillNeighborKeys(buf: number[], x: number, y: number, z: number): number {
     const ix = Math.floor(x / this.cellSize);
     const iy = Math.floor(y / this.cellSize);
     const iz = Math.floor(z / this.cellSize);
-    const keys: number[] = [];
+    let n = 0;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dz = -1; dz <= 1; dz++) {
-          keys.push(
+          buf[n++] =
             (((ix + dx) * 73856093) ^
               ((iy + dy) * 19349663) ^
               ((iz + dz) * 83492791)) &
-              0x7fffffff,
-          );
+            0x7fffffff;
         }
       }
     }
-    return keys;
+    return n;
   }
 }
 
 export class SimEngine {
   bodies: SimBody[] = [];
   bodyIndex = new Map<string, SimBody>();
-  tugs: TugEntity[] = [];
   beams: BeamEntity[] = [];
-  sweeps: SweepEntity[] = [];
   explosions: ExplosionEntity[] = [];
   tools: ToolState[] = [];
   stats: SimulationStats = emptyStats();
@@ -209,14 +200,16 @@ export class SimEngine {
 
   private eventSeq = 0;
   private effectSeq = 0;
-  private tugSeq = 0;
-  private sweepSeq = 0;
-  private sweepActive = false;
   private kesslerFired = false;
   private powerLowFired = false;
   private listeners = new Set<(ev: SimEvent) => void>();
   private accumulator = 0;
   private spatial = new SpatialHash();
+  /** Scratch buffers reused across physics ticks to avoid GC churn. */
+  private activeBuf: SimBody[] = [];
+  private pairBuf: CollisionPair[] = [];
+  private destroyedSet = new Set<SimBody>();
+  private keysSet = new Set<number>();
 
   constructor(autostart = true) {
     if (autostart) {
@@ -264,18 +257,13 @@ export class SimEngine {
     this.syncStatus();
     this.bodies = [];
     this.bodyIndex.clear();
-    this.tugs = [];
     this.beams = [];
-    this.sweeps = [];
-    this.sweepActive = false;
     this.explosions = [];
     this.events = [];
     this.kesslerFired = false;
     this.powerLowFired = false;
     this.accumulator = 0;
     this.effectSeq = 0;
-    this.tugSeq = 0;
-    this.sweepSeq = 0;
     this.power = emptyPower();
     this.weather = emptyWeather();
     this.stats = emptyStats();
@@ -306,46 +294,38 @@ export class SimEngine {
   private initTools(): void {
     this.tools = [
       {
-        id: 'ion-tug',
-        type: 'ION_TUG',
-        label: 'Ion Tug',
+        id: 'fragment-collector',
+        type: 'FRAGMENT_COLLECTOR',
+        label: 'Fragment Collector',
         status: 'AVAILABLE',
         cooldownLeft: 0,
-        cooldown: 45,
-        energy: TUG_FUEL_MAX,
-        energyMax: TUG_FUEL_MAX,
+        cooldown: COLLECTOR_COOLDOWN_LEVELS[0],
+        energy: BATTERY_MAX,
+        energyMax: BATTERY_MAX,
         unlockAt: 0,
         unlocked: true,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [150, 450],
         description:
-          'Electrically tows debris into a decaying orbit until it burns up. Fuel-limited and mass-sensitive: light debris falls faster than heavy derelicts.',
+          'Instantly captures and removes a single small debris fragment. Cheap and fast. Upgrades shorten the cooldown.',
       },
       {
-        id: 'laser',
-        type: 'LASER',
-        label: 'Laser Ablation',
+        id: 'robotic-arm',
+        type: 'ROBOTIC_ARM',
+        label: 'Robotic Arm',
         status: 'AVAILABLE',
         cooldownLeft: 0,
-        cooldown: 10,
+        cooldown: ARM_COOLDOWN_LEVELS[0],
         energy: BATTERY_MAX,
         energyMax: BATTERY_MAX,
         unlockAt: 30,
         unlocked: false,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [250, 500],
         description:
-          'Vaporizes small debris fragments instantly and ablates satellites/derelicts toward reentry. Drains the shared battery (40 per shot).',
-      },
-      {
-        id: 'drag-sail',
-        type: 'DRAG_SAIL',
-        label: 'Drag Sail',
-        status: 'AVAILABLE',
-        cooldownLeft: 0,
-        cooldown: 30,
-        energy: BATTERY_MAX,
-        energyMax: BATTERY_MAX,
-        unlockAt: 60,
-        unlocked: false,
-        description:
-          'Deploys a large sail that sharply increases atmospheric drag in LEO. Costs battery, single-use per object.',
+          'Precision capture from the station: grabs any single object — fragment, satellite, or derelict — and removes it instantly. Upgrades cut battery cost and cooldown.',
       },
       {
         id: 'magnetic-sweep',
@@ -353,41 +333,67 @@ export class SimEngine {
         label: 'Magnetic Sweep',
         status: 'AVAILABLE',
         cooldownLeft: 0,
-        cooldown: 75,
+        cooldown: SWEEP_COOLDOWN_LEVELS[0],
         energy: BATTERY_MAX,
         energyMax: BATTERY_MAX,
-        unlockAt: 120,
+        unlockAt: 60,
         unlocked: false,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [350, 600],
         description:
-          'Area field anchored to an object that drags every debris fragment within a wide radius down toward reentry. Drains battery while active.',
+          'EM pulse anchored to a target that instantly removes every small debris fragment within a wide radius. Upgrades widen the radius and cut battery cost.',
       },
       {
         id: 'net',
         type: 'NET',
-        label: 'Net Launcher',
+        label: 'Capture Net',
         status: 'AVAILABLE',
         cooldownLeft: 0,
-        cooldown: 40,
+        cooldown: NET_COOLDOWN_LEVELS[0],
+        energy: BATTERY_MAX,
+        energyMax: BATTERY_MAX,
+        unlockAt: 120,
+        unlocked: false,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [400, 650],
+        description:
+          'Area capture: snares up to a dozen debris fragments within a large radius and removes them instantly. Upgrades add capacity and cut battery cost.',
+      },
+      {
+        id: 'harpoon',
+        type: 'HARPOON',
+        label: 'Harpoon Tether',
+        status: 'AVAILABLE',
+        cooldownLeft: 0,
+        cooldown: HARPOON_COOLDOWN_LEVELS[0],
         energy: BATTERY_MAX,
         energyMax: BATTERY_MAX,
         unlockAt: 200,
         unlocked: false,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [550, 850],
         description:
-          'Area capture: fires an expanding net that snares every small debris fragment within a large radius and burns them up. 60 battery per shot.',
+          'Snares a single large satellite or derelict and removes it instantly. Not for small fragments. Upgrades shorten the cooldown.',
       },
       {
-        id: 'kinetic',
-        type: 'KINETIC',
-        label: 'Kinetic Rod',
+        id: 'cleanup-drone',
+        type: 'CLEANUP_DRONE',
+        label: 'Cleanup Drone',
         status: 'AVAILABLE',
         cooldownLeft: 0,
-        cooldown: 25,
+        cooldown: DRONE_COOLDOWN_LEVELS[0],
         energy: BATTERY_MAX,
         energyMax: BATTERY_MAX,
         unlockAt: 300,
         unlocked: false,
+        level: 1,
+        maxLevel: 3,
+        upgradeAt: [750, 1100],
         description:
-          'Smash a satellite or derelict with an orbital kinetic rod. Shatters it into a few fragments with boosted drag that decay fast, plus a small shockwave.',
+          'Deploys a drone swarm that instantly removes every object within a huge radius. The ultimate cleaning tool. Upgrades widen the radius and cut cost.',
       },
     ];
   }
@@ -433,9 +439,6 @@ export class SimEngine {
         mass: functional ? rand(1, 3) : rand(1, 2),
         radius: type === 'SATELLITE' ? rand(3, 5) : rand(3, 4.5),
         dragBase: functional ? 1.2e-7 : 1.6e-7,
-        sail: false,
-        sailAge: 0,
-        tug: false,
         toolTarget: false,
         source: 'INIT',
       });
@@ -463,9 +466,6 @@ export class SimEngine {
         mass: rand(0.01, 0.2),
         radius: rand(4, 6.5),
         dragBase: 5e-8,
-        sail: false,
-        sailAge: 0,
-        tug: false,
         toolTarget: false,
         source,
       });
@@ -509,7 +509,7 @@ export class SimEngine {
     band(150, 10000, 20000, 0.4);
     band(60, 35700, 35900, 0.08);
 
-    const laser = orbitFromRadius(
+    const station = orbitFromRadius(
       EARTH_RADIUS + 620,
       rand(0, 0.2),
       rand(0, Math.PI * 2),
@@ -518,16 +518,13 @@ export class SimEngine {
     this.addBody({
       id: 'laser-station',
       type: 'SATELLITE',
-      label: 'OrbitTrash Laser Array',
-      pos: laser.pos,
-      vel: laser.vel,
+      label: 'OrbitTrash Cleanup Station',
+      pos: station.pos,
+      vel: station.vel,
       prevPos: v3(),
       mass: 2.5,
       radius: 5,
       dragBase: 0,
-      sail: false,
-      sailAge: 0,
-      tug: false,
       toolTarget: false,
       protected: true,
       source: 'INIT',
@@ -571,14 +568,12 @@ export class SimEngine {
     this.mission.elapsed += dt;
     this.updateTools(dt);
     this.updatePower(dt);
-    this.updateTugs(dt);
-    this.updateSweeps(dt);
     this.checkWeather(dt);
     this.integrate(dt);
     this.detectCollisions();
     this.removeReentry();
     this.recomputeStats();
-    this.updateUnlocks();
+    this.updateProgress();
     this.checkMission();
   }
 
@@ -592,18 +587,8 @@ export class SimEngine {
 
   private updateTools(dt: number): void {
     for (const t of this.tools) {
-      if (t.type !== 'ION_TUG') {
-        t.energy = this.stats.battery;
-        t.energyMax = this.stats.batteryMax;
-      }
-      if (t.type === 'ION_TUG') {
-        const tug = this.tugs.find((tg) => tg.state === 'IDLE') ?? this.tugs[0];
-        t.energy = tug ? tug.fuel : TUG_FUEL_MAX;
-        t.energyMax = TUG_FUEL_MAX;
-      }
-      if (t.type === 'MAGNETIC_SWEEP' && this.sweepActive && t.status === 'AVAILABLE') {
-        t.status = 'DEPLOYING';
-      }
+      t.energy = this.stats.battery;
+      t.energyMax = this.stats.batteryMax;
       if (t.status === 'COOLDOWN' || t.status === 'DEPLOYING') {
         t.cooldownLeft -= dt;
         if (t.cooldownLeft <= 0) {
@@ -614,17 +599,57 @@ export class SimEngine {
     }
   }
 
-  /** Mark tools unlocked once their score threshold is crossed (sticky). */
-  private updateUnlocks(): void {
+  /** Mark tools unlocked once their score threshold is crossed (sticky), and
+   *  level tools up so cleaning gets faster as score grows. */
+  private updateProgress(): void {
     for (const t of this.tools) {
-      if (t.unlocked || this.stats.score < t.unlockAt) continue;
-      t.unlocked = true;
-      this.pushEvent(
-        'TOOL_UNLOCKED',
-        `New cleanup technology unlocked: ${t.label}`,
-        'success',
-        t.type,
+      if (!t.unlocked && this.stats.score >= t.unlockAt) {
+        t.unlocked = true;
+        this.pushEvent(
+          'TOOL_UNLOCKED',
+          `New cleanup technology unlocked: ${t.label}`,
+          'success',
+          t.type,
+        );
+      }
+      const targetLevel = Math.min(
+        t.maxLevel,
+        t.upgradeAt.filter((th) => this.stats.score >= th).length + 1,
       );
+      if (targetLevel > t.level) {
+        t.level = targetLevel;
+        this.applyLevelConfig(t);
+        this.pushEvent(
+          'TOOL_UPGRADED',
+          `${t.label} upgraded to level ${t.level} — cleaning faster.`,
+          'success',
+          t.type,
+        );
+      }
+    }
+  }
+
+  /** Recompute per-tool config that depends on the current level. */
+  private applyLevelConfig(t: ToolState): void {
+    switch (t.type) {
+      case 'FRAGMENT_COLLECTOR':
+        t.cooldown = COLLECTOR_COOLDOWN_LEVELS[t.level - 1];
+        break;
+      case 'ROBOTIC_ARM':
+        t.cooldown = ARM_COOLDOWN_LEVELS[t.level - 1];
+        break;
+      case 'MAGNETIC_SWEEP':
+        t.cooldown = SWEEP_COOLDOWN_LEVELS[t.level - 1];
+        break;
+      case 'NET':
+        t.cooldown = NET_COOLDOWN_LEVELS[t.level - 1];
+        break;
+      case 'HARPOON':
+        t.cooldown = HARPOON_COOLDOWN_LEVELS[t.level - 1];
+        break;
+      case 'CLEANUP_DRONE':
+        t.cooldown = DRONE_COOLDOWN_LEVELS[t.level - 1];
+        break;
     }
   }
 
@@ -752,166 +777,14 @@ export class SimEngine {
       b.pos.x += b.vel.x * dt;
       b.pos.y += b.vel.y * dt;
       b.pos.z += b.vel.z * dt;
-
-      if (b.sail) b.sailAge += dt;
-    }
-  }
-
-  // ---------------------------------------------------------------- tugs
-
-  private updateTugs(dt: number): void {
-    for (const tug of this.tugs) {
-      if (tug.state === 'IDLE') {
-        tug.fuel = Math.min(tug.fuelMax, tug.fuel + TUG_FUEL_REGEN * dt);
-        continue;
-      }
-      const target = this.bodyIndex.get(tug.targetId ?? '');
-      if (!target || target.removed) {
-        tug.state = 'IDLE';
-        tug.targetId = null;
-        this.beginCooldown('ION_TUG');
-        continue;
-      }
-
-      if (tug.state === 'TRANSIT') {
-        if (tug.fuel > 0 && this.hasPower()) {
-          tug.fuel = Math.max(0, tug.fuel - TUG_FUEL_RATE * dt);
-          this.drainBattery(TUG_POWER_DRAW * dt);
-          const d = sub(v3(), target.pos, tug.pos);
-          const dd = length(d);
-          if (dd < TUG_DOCK_DIST) {
-            tug.state = 'DOCKED';
-            target.tug = true;
-            target.toolTarget = true;
-            target.tugId = tug.id;
-            this.pushEvent(
-              'TOOL_DEPLOYED',
-              `Ion tug docked with ${target.label} — towing it down.`,
-              'info',
-              'ION_TUG',
-            );
-          } else {
-            const dir = normalize(d);
-            const relX = tug.vel.x - target.vel.x;
-            const relY = tug.vel.y - target.vel.y;
-            const relZ = tug.vel.z - target.vel.z;
-            const closing = dir.x * relX + dir.y * relY + dir.z * relZ;
-            const desired = Math.min(TUG_CLOSE_MAX, dd * TUG_APPROACH_K);
-            const a = clamp((desired - closing) / dt, -TUG_ACCEL, TUG_ACCEL);
-            tug.vel.x += dir.x * a * dt;
-            tug.vel.y += dir.y * a * dt;
-            tug.vel.z += dir.z * a * dt;
-          }
-        }
-        tug.pos.x += tug.vel.x * dt;
-        tug.pos.y += tug.vel.y * dt;
-        tug.pos.z += tug.vel.z * dt;
-      } else {
-        // DOCKED — mass-aware retrograde burn, fuel + battery limited
-        if (tug.fuel <= 0) {
-          tug.state = 'IDLE';
-          tug.targetId = null;
-          target.tug = false;
-          target.toolTarget = false;
-          this.beginCooldown('ION_TUG');
-          this.pushEvent(
-            'FUEL_LOW',
-            `Ion tug ran out of propellant towing ${target.label}. It will regenerate.`,
-            'warning',
-          );
-          continue;
-        }
-        if (!this.hasPower()) {
-          tug.state = 'IDLE';
-          tug.targetId = null;
-          target.tug = false;
-          target.toolTarget = false;
-          this.beginCooldown('ION_TUG');
-          this.pushEvent(
-            'POWER_LOW',
-            `Ion tug released ${target.label} — not enough battery to keep towing.`,
-            'warning',
-          );
-          continue;
-        }
-
-        tug.pos.x = target.pos.x;
-        tug.pos.y = target.pos.y;
-        tug.pos.z = target.pos.z;
-        const sp = length(target.vel);
-        if (sp > 0.01) {
-          tug.vel.x = target.vel.x;
-          tug.vel.y = target.vel.y;
-          tug.vel.z = target.vel.z;
-          const burn = (TUG_THRUST * dt) / (target.mass + TUG_MASS);
-          target.vel.x -= (target.vel.x / sp) * burn;
-          target.vel.y -= (target.vel.y / sp) * burn;
-          target.vel.z -= (target.vel.z / sp) * burn;
-        }
-        tug.fuel = Math.max(0, tug.fuel - TUG_FUEL_RATE * dt);
-        this.drainBattery(TUG_POWER_DRAW * dt);
-      }
-    }
-  }
-
-  // -------------------------------------------------------------- sweeps
-
-  /** Area-effect magnetic field: drags every debris fragment in range downward. */
-  private updateSweeps(dt: number): void {
-    for (const sweep of this.sweeps) {
-      const anchor = this.bodyIndex.get(sweep.targetId);
-      const dead =
-        !anchor ||
-        anchor.removed ||
-        this.power.battery <= 0.5 ||
-        sweep.timer >= sweep.dur;
-      if (dead) {
-        sweep.timer = sweep.dur;
-        continue;
-      }
-
-      sweep.pos.x = anchor.pos.x;
-      sweep.pos.y = anchor.pos.y;
-      sweep.pos.z = anchor.pos.z;
-      sweep.vel.x = anchor.vel.x;
-      sweep.vel.y = anchor.vel.y;
-      sweep.vel.z = anchor.vel.z;
-      sweep.timer += dt;
-      this.drainBattery(SWEEP_POWER_DRAW * dt);
-
-      for (const b of this.bodies) {
-        if (b.removed || b.type !== 'DEBRIS') continue;
-        const d = dist(sweep.pos, b.pos);
-        if (d > sweep.radius) continue;
-        const pull = SWEEP_MAX_PULL * (1 - d / sweep.radius) * dt;
-        const sp = length(b.vel);
-        if (sp > 0.01 && pull > 0) {
-          b.vel.x -= (b.vel.x / sp) * pull;
-          b.vel.y -= (b.vel.y / sp) * pull;
-          b.vel.z -= (b.vel.z / sp) * pull;
-        }
-        b.toolTarget = true;
-      }
-    }
-
-    const before = this.sweeps.length;
-    this.sweeps = this.sweeps.filter((s) => s.timer < s.dur);
-    if (this.sweepActive && before > 0 && this.sweeps.length === 0) {
-      this.sweepActive = false;
-      this.beginCooldown('MAGNETIC_SWEEP');
-      this.pushEvent(
-        'TOOL_DEPLOYED',
-        'Magnetic sweep shut down.',
-        'info',
-        'MAGNETIC_SWEEP',
-      );
     }
   }
 
   // -------------------------------------------------------------- collisions
 
   private detectCollisions(): void {
-    const active: SimBody[] = [];
+    const active = this.activeBuf;
+    active.length = 0;
     for (const b of this.bodies) if (!b.removed) active.push(b);
 
     this.spatial.clear();
@@ -929,16 +802,21 @@ export class SimEngine {
       }
     }
 
-    const pairs: CollisionPair[] = [];
-    const destroyed = new Set<SimBody>();
+    const pairs = this.pairBuf;
+    pairs.length = 0;
+    const destroyed = this.destroyedSet;
+    destroyed.clear();
+    const keys = this.keysSet;
+    const keyBuf = this.spatial.keyBuf;
     for (let i = 0; i < active.length; i++) {
       const a = active[i];
       if (destroyed.has(a)) continue;
-      const keys = new Set<number>([
-        ...this.spatial.neighborKeysFor(a.prevPos.x, a.prevPos.y, a.prevPos.z),
-        ...this.spatial.neighborKeysFor(a.pos.x, a.pos.y, a.pos.z),
-      ]);
-      const cands = this.spatial.gather([...keys]);
+      keys.clear();
+      const n1 = this.spatial.fillNeighborKeys(keyBuf, a.prevPos.x, a.prevPos.y, a.prevPos.z);
+      for (let k = 0; k < n1; k++) keys.add(keyBuf[k]);
+      const n2 = this.spatial.fillNeighborKeys(keyBuf, a.pos.x, a.pos.y, a.pos.z);
+      for (let k = 0; k < n2; k++) keys.add(keyBuf[k]);
+      const cands = this.spatial.gather(this.spatial.candBuf, keys);
       for (const j of cands) {
         if (j <= i) continue;
         const b = active[j];
@@ -1013,9 +891,6 @@ export class SimEngine {
         mass: (a.mass + b.mass) / n / 10,
         radius: rand(1.2, 2.2),
         dragBase: 5e-8,
-        sail: false,
-        sailAge: 0,
-        tug: false,
         toolTarget: false,
         source: 'FRAGMENT',
       });
@@ -1100,10 +975,6 @@ export class SimEngine {
     this.stats.inactiveSatellites = inactive;
     this.stats.objectsInOrbit = total;
     this.stats.elapsed = this.mission.elapsed;
-
-    const tug = this.tugs.find((tg) => tg.state === 'IDLE') ?? this.tugs[0];
-    this.stats.tugFuel = tug ? tug.fuel : TUG_FUEL_MAX;
-    this.stats.tugFuelMax = TUG_FUEL_MAX;
   }
 
   private checkMission(): void {
@@ -1146,13 +1017,6 @@ export class SimEngine {
     }
   }
 
-  private beginCooldown(type: ToolType): void {
-    const t = this.tool(type);
-    if (!t) return;
-    t.status = 'COOLDOWN';
-    t.cooldownLeft = t.cooldown;
-  }
-
   // ---------------------------------------------------------------- deploy
 
   deployTool(
@@ -1160,18 +1024,18 @@ export class SimEngine {
     targetId: string,
   ): { ok: boolean; reason?: string } {
     switch (type) {
-      case 'ION_TUG':
-        return this.deployTug(targetId);
-      case 'LASER':
-        return this.deployLaser(targetId);
-      case 'DRAG_SAIL':
-        return this.deploySail(targetId);
+      case 'FRAGMENT_COLLECTOR':
+        return this.deployCollector(targetId);
+      case 'ROBOTIC_ARM':
+        return this.deployArm(targetId);
       case 'MAGNETIC_SWEEP':
         return this.deploySweep(targetId);
       case 'NET':
         return this.deployNet(targetId);
-      case 'KINETIC':
-        return this.deployKinetic(targetId);
+      case 'HARPOON':
+        return this.deployHarpoon(targetId);
+      case 'CLEANUP_DRONE':
+        return this.deployDrone(targetId);
     }
   }
 
@@ -1188,154 +1052,104 @@ export class SimEngine {
     return null;
   }
 
-  deployTug(targetId: string): { ok: boolean; reason?: string } {
-    const t = this.tool('ION_TUG');
-    const gate = this.unlockGate('ION_TUG');
+  deployCollector(targetId: string): { ok: boolean; reason?: string } {
+    const t = this.tool('FRAGMENT_COLLECTOR');
+    const gate = this.unlockGate('FRAGMENT_COLLECTOR');
     if (gate) return gate;
     const b = this.bodyIndex.get(targetId);
     if (!t || t.status !== 'AVAILABLE') {
-      return { ok: false, reason: 'Ion tug is busy.' };
+      return { ok: false, reason: 'Fragment collector is retracting.' };
     }
     if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.tug) return { ok: false, reason: 'Target is already being towed.' };
-    if (b.id === 'laser-station') {
-      return { ok: false, reason: 'Cannot tug the laser array.' };
-    }
-    const idle = this.tugs.find((tg) => tg.state === 'IDLE');
-    if (idle && idle.fuel <= 2) {
-      return { ok: false, reason: 'Ion tug fuel depleted — regenerating.' };
-    }
-
-    let tug = idle;
-    if (!tug) {
-      tug = {
-        id: `tug-${this.tugSeq++}`,
-        targetId,
-        state: 'TRANSIT',
-        pos: { x: b.pos.x + 12, y: b.pos.y, z: b.pos.z },
-        vel: { ...b.vel },
-        timer: 0,
-        fuel: TUG_FUEL_MAX,
-        fuelMax: TUG_FUEL_MAX,
+    if (b.protected) return { ok: false, reason: 'Cannot target the cleanup station.' };
+    if (b.type !== 'DEBRIS') {
+      return {
+        ok: false,
+        reason: 'The fragment collector only removes small debris fragments.',
       };
-      this.tugs.push(tug);
-    } else {
-      tug.targetId = targetId;
-      tug.state = 'TRANSIT';
-      tug.pos = { x: b.pos.x + 12, y: b.pos.y, z: b.pos.z };
-      tug.vel = { ...b.vel };
+    }
+    if (this.power.battery < COLLECTOR_COST) {
+      return { ok: false, reason: 'Battery too low to power the collector.' };
     }
 
-    t.status = 'DEPLOYING';
+    this.drainBattery(COLLECTOR_COST);
+    t.status = 'COOLDOWN';
     t.cooldownLeft = t.cooldown;
+    this.stats.captures++;
+
+    this.beams.push({
+      id: `collect-${this.effectSeq++}`,
+      targetId,
+      t: 0,
+      dur: 0.5,
+    });
+    this.explosions.push({
+      id: `capture-${this.effectSeq++}`,
+      pos: { ...b.pos },
+      t: 0,
+      dur: 0.5,
+      size: 1.6,
+    });
+
+    this.removeBody(b);
+    this.stats.removals++;
+    this.stats.score += 10;
     this.pushEvent(
-      'TOOL_DEPLOYED',
-      `Ion tug dispatched to ${b.label} (${b.mass.toFixed(2)} t).`,
-      'info',
-      'ION_TUG',
+      'OBJECT_REMOVED',
+      `Fragment collector captured ${b.label}. +10`,
+      'success',
     );
     return { ok: true };
   }
 
-  deployLaser(targetId: string): { ok: boolean; reason?: string } {
-    const t = this.tool('LASER');
-    const gate = this.unlockGate('LASER');
+  deployArm(targetId: string): { ok: boolean; reason?: string } {
+    const t = this.tool('ROBOTIC_ARM');
+    const gate = this.unlockGate('ROBOTIC_ARM');
     if (gate) return gate;
     const b = this.bodyIndex.get(targetId);
-    const station = this.bodyIndex.get('laser-station');
     if (!t || t.status !== 'AVAILABLE') {
-      return { ok: false, reason: 'Laser is cooling down.' };
+      return { ok: false, reason: 'Robotic arm is retracting.' };
     }
     if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.protected) return { ok: false, reason: 'Cannot target the laser array.' };
-    if (!station || station.removed) {
-      return { ok: false, reason: 'The laser array has been destroyed.' };
-    }
+    if (b.protected) return { ok: false, reason: 'Cannot capture the cleanup station.' };
+    const cost = ARM_COST_LEVELS[t.level - 1];
     if (!this.hasPower()) {
       return { ok: false, reason: 'Battery depleted — solar panels are recharging.' };
     }
-    if (this.power.battery < LASER_SHOT_COST) {
+    if (this.power.battery < cost) {
       return {
         ok: false,
         reason: `Insufficient battery (${Math.round(this.power.battery)}/${BATTERY_MAX}). Solar panels are recharging.`,
       };
     }
 
-    this.drainBattery(LASER_SHOT_COST);
+    this.drainBattery(cost);
     t.status = 'COOLDOWN';
     t.cooldownLeft = t.cooldown;
-    this.stats.laserShots++;
+    this.stats.captures++;
 
     this.beams.push({
-      id: `beam-${this.effectSeq++}`,
+      id: `grab-${this.effectSeq++}`,
       targetId,
       t: 0,
-      dur: 0.7,
+      dur: 0.6,
     });
     this.explosions.push({
-      id: `hit-${this.effectSeq++}`,
+      id: `capture-${this.effectSeq++}`,
       pos: { ...b.pos },
       t: 0,
       dur: 0.5,
-      size: 1.8,
+      size: 2,
     });
 
-    if (b.type === 'DEBRIS') {
-      this.removeBody(b);
-      this.stats.removals++;
-      this.stats.score += 10;
-      this.pushEvent(
-        'OBJECT_REMOVED',
-        `Laser vaporized ${b.label}. +10`,
-        'success',
-      );
-      return { ok: true };
-    }
-
-    const sp = length(b.vel);
-    if (sp > 0.01) {
-      b.vel.x -= (b.vel.x / sp) * LASER_NUDGE;
-      b.vel.y -= (b.vel.y / sp) * LASER_NUDGE;
-      b.vel.z -= (b.vel.z / sp) * LASER_NUDGE;
-    }
-    b.toolTarget = true;
-
+    this.removeBody(b);
+    this.stats.removals++;
+    this.stats.score += 10;
     this.pushEvent(
-      'TOOL_DEPLOYED',
-      `Laser ablation struck ${b.label}. Battery ${Math.round(this.power.battery)}/${BATTERY_MAX}.`,
-      'info',
-      'LASER',
+      'OBJECT_REMOVED',
+      `Robotic arm captured and removed ${b.label}. +10`,
+      'success',
     );
-    return { ok: true };
-  }
-
-  deploySail(targetId: string): { ok: boolean; reason?: string } {
-    const t = this.tool('DRAG_SAIL');
-    const gate = this.unlockGate('DRAG_SAIL');
-    if (gate) return gate;
-    const b = this.bodyIndex.get(targetId);
-    if (!t || t.status !== 'AVAILABLE') {
-      return { ok: false, reason: 'Drag sail is on cooldown.' };
-    }
-    if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.protected) return { ok: false, reason: 'Cannot deploy a sail on the laser array.' };
-    if (altitudeOf(b.pos) > 2000) {
-      return { ok: false, reason: 'Drag sails only work in low Earth orbit (< 2000 km).' };
-    }
-    if (b.sail) return { ok: false, reason: 'Target already has a sail.' };
-    if (this.power.battery < SAIL_DEPLOY_COST) {
-      return { ok: false, reason: 'Battery too low to deploy the sail.' };
-    }
-
-    this.drainBattery(SAIL_DEPLOY_COST);
-    b.sail = true;
-    b.sailAge = 0;
-    b.dragBase *= SAIL_DRAG_MULT;
-    b.toolTarget = true;
-
-    t.status = 'COOLDOWN';
-    t.cooldownLeft = t.cooldown;
-    this.pushEvent('TOOL_DEPLOYED', `Drag sail deployed on ${b.label}.`, 'info', 'DRAG_SAIL');
     return { ok: true };
   }
 
@@ -1344,39 +1158,62 @@ export class SimEngine {
     const gate = this.unlockGate('MAGNETIC_SWEEP');
     if (gate) return gate;
     const b = this.bodyIndex.get(targetId);
-    if (this.sweepActive || this.sweeps.length > 0) {
-      return { ok: false, reason: 'A magnetic sweep is already active.' };
-    }
     if (!t || t.status !== 'AVAILABLE') {
       return { ok: false, reason: 'Magnetic sweep is on cooldown.' };
     }
     if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.protected) return { ok: false, reason: 'Cannot anchor the sweep on the laser array.' };
+    if (b.protected) return { ok: false, reason: 'Cannot anchor the sweep on the cleanup station.' };
+    const cost = SWEEP_COST_LEVELS[t.level - 1];
     if (!this.hasPower()) {
       return { ok: false, reason: 'Battery depleted — solar panels are recharging.' };
     }
-    if (this.power.battery < SWEEP_MIN_START_BATTERY) {
-      return { ok: false, reason: 'Battery too low to start the sweep.' };
+    if (this.power.battery < cost) {
+      return { ok: false, reason: 'Battery too low to fire the sweep.' };
     }
 
-    this.sweeps.push({
-      id: `sweep-${this.sweepSeq++}`,
-      targetId,
-      pos: { ...b.pos },
-      vel: { ...b.vel },
-      radius: SWEEP_RADIUS,
-      timer: 0,
-      dur: SWEEP_DUR,
-    });
-    this.sweepActive = true;
-    t.status = 'DEPLOYING';
+    this.drainBattery(cost);
+    t.status = 'COOLDOWN';
     t.cooldownLeft = t.cooldown;
-    this.pushEvent(
-      'TOOL_DEPLOYED',
-      `Magnetic sweep anchored to ${b.label} — pulling debris down within ${SWEEP_RADIUS} km.`,
-      'info',
-      'MAGNETIC_SWEEP',
-    );
+    this.beams.push({
+      id: `sweep-${this.effectSeq++}`,
+      targetId,
+      t: 0,
+      dur: 0.8,
+    });
+
+    const radius = SWEEP_RADIUS_LEVELS[t.level - 1];
+    let cleared = 0;
+    for (const body of this.bodies) {
+      if (body.removed || body.type !== 'DEBRIS') continue;
+      if (body.protected) continue;
+      if (dist(b.pos, body.pos) > radius) continue;
+      this.removeBody(body);
+      this.stats.removals++;
+      this.stats.score += 10;
+      this.explosions.push({
+        id: `capture-${this.effectSeq++}`,
+        pos: { ...body.pos },
+        t: 0,
+        dur: 0.6,
+        size: 2.2,
+      });
+      cleared++;
+    }
+
+    if (cleared > 0) {
+      this.pushEvent(
+        'OBJECT_REMOVED',
+        `Magnetic sweep cleared ${cleared} fragment${cleared === 1 ? '' : 's'}. +${cleared * 10}`,
+        'success',
+      );
+    } else {
+      this.pushEvent(
+        'TOOL_DEPLOYED',
+        `Magnetic sweep around ${b.label} — no debris in range.`,
+        'warning',
+        'MAGNETIC_SWEEP',
+      );
+    }
     return { ok: true };
   }
 
@@ -1389,12 +1226,13 @@ export class SimEngine {
       return { ok: false, reason: 'Net launcher is on cooldown.' };
     }
     if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.protected) return { ok: false, reason: 'Cannot net the laser array.' };
-    if (this.power.battery < NET_COST) {
+    if (b.protected) return { ok: false, reason: 'Cannot net the cleanup station.' };
+    const cost = NET_COST_LEVELS[t.level - 1];
+    if (this.power.battery < cost) {
       return { ok: false, reason: 'Battery too low to fire the net.' };
     }
 
-    this.drainBattery(NET_COST);
+    this.drainBattery(cost);
     t.status = 'COOLDOWN';
     t.cooldownLeft = t.cooldown;
     this.beams.push({
@@ -1404,11 +1242,13 @@ export class SimEngine {
       dur: 0.9,
     });
 
+    const radius = NET_RADIUS_LEVELS[t.level - 1];
+    const cap = NET_CAPACITY_LEVELS[t.level - 1];
     let captured = 0;
     for (const body of this.bodies) {
       if (body.removed || body.type !== 'DEBRIS') continue;
       if (body.protected) continue;
-      if (dist(b.pos, body.pos) > NET_RADIUS) continue;
+      if (dist(b.pos, body.pos) > radius) continue;
       this.removeBody(body);
       this.stats.removals++;
       this.stats.score += 10;
@@ -1420,7 +1260,7 @@ export class SimEngine {
         size: 2.2,
       });
       captured++;
-      if (captured >= NET_MAX_CAPTURES) break;
+      if (captured >= cap) break;
     }
 
     if (captured > 0) {
@@ -1440,99 +1280,115 @@ export class SimEngine {
     return { ok: true };
   }
 
-  deployKinetic(targetId: string): { ok: boolean; reason?: string } {
-    const t = this.tool('KINETIC');
-    const gate = this.unlockGate('KINETIC');
+  deployHarpoon(targetId: string): { ok: boolean; reason?: string } {
+    const t = this.tool('HARPOON');
+    const gate = this.unlockGate('HARPOON');
     if (gate) return gate;
     const b = this.bodyIndex.get(targetId);
     if (!t || t.status !== 'AVAILABLE') {
-      return { ok: false, reason: 'Kinetic rod launcher is on cooldown.' };
+      return { ok: false, reason: 'Harpoon tether is retracting.' };
     }
     if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
-    if (b.protected) return { ok: false, reason: 'Cannot target the laser array.' };
+    if (b.protected) return { ok: false, reason: 'Cannot target the cleanup station.' };
     if (b.type === 'DEBRIS') {
-      return { ok: false, reason: 'Kinetic rods are for large objects — use the laser on fragments.' };
+      return {
+        ok: false,
+        reason: 'Harpoons are for large objects — use the robotic arm on fragments.',
+      };
     }
-    if (this.power.battery < KINETIC_COST) {
-      return { ok: false, reason: 'Battery too low to launch the rod.' };
+    if (this.power.battery < HARPOON_COST) {
+      return { ok: false, reason: 'Battery too low to fire the harpoon.' };
     }
 
-    this.drainBattery(KINETIC_COST);
+    this.drainBattery(HARPOON_COST);
     t.status = 'COOLDOWN';
     t.cooldownLeft = t.cooldown;
+    this.stats.captures++;
+
     this.beams.push({
-      id: `rod-${this.effectSeq++}`,
+      id: `harpoon-${this.effectSeq++}`,
       targetId,
       t: 0,
       dur: 0.6,
     });
-
-    let shock = 0;
-    for (const body of this.bodies) {
-      if (body.removed || body.type !== 'DEBRIS') continue;
-      const d = dist(b.pos, body.pos);
-      if (d > KINETIC_SHOCK_RADIUS) continue;
-      const kick = KINETIC_SHOCK_NUDGE * (1 - d / KINETIC_SHOCK_RADIUS);
-      const sp = length(body.vel);
-      if (sp > 0.01 && kick > 0) {
-        body.vel.x -= (body.vel.x / sp) * kick;
-        body.vel.y -= (body.vel.y / sp) * kick;
-        body.vel.z -= (body.vel.z / sp) * kick;
-      }
-      body.toolTarget = true;
-      shock++;
-    }
-
-    let frags = 0;
-    for (let i = 0; i < KINETIC_FRAGS; i++) {
-      if (this.bodies.length >= MAX_BODIES) break;
-      this.addBody({
-        id: `kin-${this.effectSeq++}`,
-        type: 'DEBRIS',
-        label: `KIN-${this.effectSeq}`,
-        pos: {
-          x: b.pos.x + rand(-0.2, 0.2),
-          y: b.pos.y + rand(-0.2, 0.2),
-          z: b.pos.z + rand(-0.2, 0.2),
-        },
-        vel: {
-          x: b.vel.x + rand(-0.08, 0.08),
-          y: b.vel.y + rand(-0.08, 0.08),
-          z: b.vel.z + rand(-0.08, 0.08),
-        },
-        prevPos: { ...b.pos },
-        mass: b.mass / KINETIC_FRAGS / 10,
-        radius: rand(2, 3),
-        dragBase: (b.dragBase || 5e-8) * KINETIC_FRAG_DRAG,
-        sail: false,
-        sailAge: 0,
-        tug: false,
-        toolTarget: true,
-        source: 'TOOL',
-      });
-      frags++;
-    }
+    this.explosions.push({
+      id: `capture-${this.effectSeq++}`,
+      pos: { ...b.pos },
+      t: 0,
+      dur: 0.5,
+      size: 2.2,
+    });
 
     this.removeBody(b);
     this.stats.removals++;
     this.stats.score += 10;
-    this.explosions.push({
-      id: `shatter-${this.effectSeq++}`,
-      pos: { ...b.pos },
-      t: 0,
-      dur: 0.9,
-      size: 6,
-    });
     this.pushEvent(
       'OBJECT_REMOVED',
-      `Kinetic rod shattered ${b.label} — ${frags} fast-decaying fragments. +10`,
+      `Harpoon tether removed ${b.label}. +10`,
       'success',
     );
     return { ok: true };
   }
 
-  deployActiveTool(targetId: string): { ok: boolean; reason?: string } {
-    return this.deployTug(targetId);
+  deployDrone(targetId: string): { ok: boolean; reason?: string } {
+    const t = this.tool('CLEANUP_DRONE');
+    const gate = this.unlockGate('CLEANUP_DRONE');
+    if (gate) return gate;
+    const b = this.bodyIndex.get(targetId);
+    if (!t || t.status !== 'AVAILABLE') {
+      return { ok: false, reason: 'Cleanup drone is away.' };
+    }
+    if (!b || b.removed) return { ok: false, reason: 'Target no longer exists.' };
+    if (b.protected) return { ok: false, reason: 'Cannot target the cleanup station.' };
+    const cost = DRONE_COST_LEVELS[t.level - 1];
+    if (this.power.battery < cost) {
+      return { ok: false, reason: 'Battery too low to launch the drone.' };
+    }
+
+    this.drainBattery(cost);
+    t.status = 'COOLDOWN';
+    t.cooldownLeft = t.cooldown;
+    this.beams.push({
+      id: `drone-${this.effectSeq++}`,
+      targetId,
+      t: 0,
+      dur: 0.8,
+    });
+
+    const radius = DRONE_RADIUS_LEVELS[t.level - 1];
+    let removed = 0;
+    for (const body of this.bodies) {
+      if (body.removed || body.type !== 'DEBRIS') continue;
+      if (body.protected) continue;
+      if (dist(b.pos, body.pos) > radius) continue;
+      this.removeBody(body);
+      this.stats.removals++;
+      this.stats.score += 10;
+      this.explosions.push({
+        id: `capture-${this.effectSeq++}`,
+        pos: { ...body.pos },
+        t: 0,
+        dur: 0.6,
+        size: 2.2,
+      });
+      removed++;
+    }
+
+    if (removed > 0) {
+      this.pushEvent(
+        'OBJECT_REMOVED',
+        `Cleanup drone swept ${removed} fragment${removed === 1 ? '' : 's'} around ${b.label}. +${removed * 10}`,
+        'success',
+      );
+    } else {
+      this.pushEvent(
+        'TOOL_DEPLOYED',
+        `Cleanup drone scanned ${b.label} — no debris in range.`,
+        'warning',
+        'CLEANUP_DRONE',
+      );
+    }
+    return { ok: true };
   }
 
   // ------------------------------------------------------------- raycasting
@@ -1626,15 +1482,13 @@ function emptyStats(): SimulationStats {
     removals: 0,
     score: 0,
     energyUsed: 0,
-    laserShots: 0,
+    captures: 0,
     elapsed: 0,
     deadline: 0,
     kessler: false,
     battery: BATTERY_MAX * BATTERY_START_FRACTION,
     batteryMax: BATTERY_MAX,
     chargeRate: 0,
-    tugFuel: TUG_FUEL_MAX,
-    tugFuelMax: TUG_FUEL_MAX,
     stormActive: false,
     stormTimeLeft: 0,
     storms: 0,

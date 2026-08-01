@@ -16,17 +16,17 @@ npm run typecheck
 
 The simulation is a 5-minute (simulated) mission. Reduce debris to 50% of the initial count to win before time expires; let it double (or trigger a Kessler cascade) and you lose.
 
-**Power & fuel** — every tool runs on a shared battery charged by sun-facing solar panels (charging waxes and wanes as the panels rotate). The ion tug also burns propellant; towing heavy objects spends it fast. `M` mutes the procedural sound effects.
+**Power** — every tool runs on a shared battery charged by sun-facing solar panels (charging waxes and wanes as the panels rotate). Every cleaning action costs battery, so managing the charge while tools cooldown is the core rhythm. `M` mutes the procedural sound effects.
 
 **Space weather** — solar storms randomly expand the upper atmosphere: LEO drag multiplies (great for deorbiting) while your panels harvest less light.
 
-**Tools** — research progression: score from cleaning unlocks the fleet. Tug (free) → Laser (30 pts) → Drag Sail (60) → Magnetic Sweep (120) → Net (200) → Kinetic Rod (300).
-- **Ion Tug** (`1`) — docks with a target and tows it into a decaying orbit. Fuel-limited and mass-sensitive: light fragments fall fast, heavy derelicts drain propellant.
-- **Laser** (`2`) — vaporizes small debris fragments instantly and ablates larger satellites/derelicts toward reentry. 40 battery per shot, 10s cooldown, +10 score per hit. The laser array platform is indestructible and never breaks.
-- **Drag Sail** (`3`) — deploy a sail on LEO debris (< 2000 km); drag multiplies and the piece decays quickly. 30 battery, single-use.
-- **Magnetic Sweep** (`4`) — anchor a pulsing EM field on any satellite: everything within 900 km is marked, dragged down, and deorbits for a steady score trickle. 1.8 battery/s while active, 90s duration, 75s cooldown.
-- **Net** (`5`) — deploy a 700 km capture zone that bags up to 12 fragments at once. 60 battery, 40s cooldown.
-- **Kinetic Rod** (`6`) — fire a hypervelocity rod at a satellite or derelict: it shatters into fast-decaying fragments with a shock that nudges neighbors. 50 battery, 25s cooldown.
+**Tools** — research progression: score from cleaning unlocks the fleet, then keeps upgrading it. Fragment Collector (free) → Robotic Arm (30) → Magnetic Sweep (60) → Capture Net (120) → Harpoon Tether (200) → Cleanup Drone (300). Every tool levels up automatically at score milestones (max level 3): bigger areas, lower battery cost, shorter cooldowns. Unlocks stay unlocked for the mission.
+- **Fragment Collector** (`1`) — removes a single small debris fragment instantly. 5 battery, 3s cooldown (2.5s / 2s), +10 score per capture.
+- **Robotic Arm** (`2`) — precision capture from the cleanup station: grabs any single object — fragment, satellite, or derelict — and removes it instantly. 40 battery (Lv 2: 30, Lv 3: 20), 8s cooldown (6s / 4s), +10 score per capture.
+- **Magnetic Sweep** (`3`) — EM pulse anchored to any object that instantly removes every debris fragment within 900 km (1100 / 1300 at higher levels). 45 battery (35 / 30), 30s cooldown (25 / 20).
+- **Capture Net** (`4`) — area capture zone that snares up to 12 fragments at once within 700 km (800 / 900 at higher levels). 50 battery (40 / 30), 15s cooldown (12 / 9), +10 per fragment.
+- **Harpoon Tether** (`5`) — spears a single large satellite or derelict and removes it instantly (not for small fragments). 60 battery, 25s cooldown (20 / 15), +10 score.
+- **Cleanup Drone** (`6`) — drone swarm that instantly removes everything within 2000 km (2500 / 3000 at higher levels). The ultimate cleaning tool. 90 battery (75 / 60), 60s cooldown (45 / 30).
 
 **Controls**: `Space` pause · `1`–`6` tools (locked tools show their score requirement) · `Esc` deselect · `H` help · `M` mute · `R` reset · drag to orbit camera, scroll to zoom, click to select/deploy · on touch devices a virtual joystick drives the camera.
 

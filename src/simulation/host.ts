@@ -22,7 +22,7 @@ import type {
 } from '../types';
 import { SCENE_SCALE } from './engine';
 
-const FULL_INTERVAL_MS = 100;
+const FULL_INTERVAL_MS = 200;
 const EVENT_CAP = 80;
 
 export class SimulationHost {
@@ -135,16 +135,8 @@ export class SimulationHost {
 
   // ------------------------------------------------------------- commands
 
-  deployTug(targetId: string): { ok: boolean; reason?: string } {
-    return this.deployTool('ION_TUG', targetId);
-  }
-
-  deployLaser(targetId: string): { ok: boolean; reason?: string } {
-    return this.deployTool('LASER', targetId);
-  }
-
-  deploySail(targetId: string): { ok: boolean; reason?: string } {
-    return this.deployTool('DRAG_SAIL', targetId);
+  deployArm(targetId: string): { ok: boolean; reason?: string } {
+    return this.deployTool('ROBOTIC_ARM', targetId);
   }
 
   deployTool(
@@ -196,11 +188,13 @@ export class SimulationHost {
 
   private applyRender(state: RenderState): void {
     const r = this.render;
+    // Adopt transferred buffers by reference (zero-copy); the worker never
+    // touches them again, and consumers re-read each frame.
+    r.positions = state.positions;
+    r.flags = state.flags;
+    r.radii = state.radii;
+    r.sailGrow = state.sailGrow;
     r.count = state.count;
-    r.positions.set(state.positions);
-    r.flags.set(state.flags);
-    r.radii.set(state.radii);
-    r.sailGrow.set(state.sailGrow);
     this.tugs = state.tugs;
     this.beams = state.beams;
     this.explosions = state.explosions;
@@ -284,15 +278,13 @@ function emptyStats(): SimulationStats {
     removals: 0,
     score: 0,
     energyUsed: 0,
-    laserShots: 0,
+    captures: 0,
     elapsed: 0,
     deadline: 0,
     kessler: false,
     battery: 800,
     batteryMax: 1000,
     chargeRate: 0,
-    tugFuel: 120,
-    tugFuelMax: 120,
     stormActive: false,
     stormTimeLeft: 0,
     storms: 0,

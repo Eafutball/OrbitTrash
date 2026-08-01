@@ -2,8 +2,18 @@ import { create } from 'zustand';
 import type { SimEvent, ToolType } from '../types';
 import { simEngine } from '../simulation/host';
 import { audio, setMuted } from '../utils/audio';
+import { formatNumber, formatSimTime } from '../utils/math';
+import {
+  loadSave,
+  recordResult,
+  updateSettings,
+  type PersistedRecords,
+} from '../utils/persistence';
 
 export { simEngine };
+
+const saved = loadSave();
+setMuted(saved.settings.muted);
 
 interface SimStore {
   activeTool: ToolType | null;
@@ -15,6 +25,7 @@ interface SimStore {
   educational: boolean;
   reducedMotion: boolean;
   muted: boolean;
+  records: PersistedRecords;
   shakeKey: number;
   setActiveTool: (t: ToolType | null) => void;
   select: (id: string | null) => void;
@@ -39,8 +50,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
   events: [],
   helpOpen: false,
   educational: true,
-  reducedMotion: false,
-  muted: false,
+  reducedMotion: saved.settings.reducedMotion,
+  muted: saved.settings.muted,
+  records: saved.records,
   shakeKey: 0,
 
   setActiveTool: (t) => {
@@ -67,10 +79,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const m = !get().muted;
     setMuted(m);
     set({ muted: m });
+    updateSettings({ muted: m });
   },
   setHelpOpen: (open) => set({ helpOpen: open }),
   setEducational: (on) => set({ educational: on }),
-  toggleReducedMotion: () => set({ reducedMotion: !get().reducedMotion }),
+  toggleReducedMotion: () => {
+    const m = !get().reducedMotion;
+    set({ reducedMotion: m });
+    updateSettings({ reducedMotion: m });
+  },
   triggerShake: () => set({ shakeKey: get().shakeKey + 1 }),
   reset: () => {
     simEngine.reset();
@@ -91,6 +108,25 @@ export function notice(message: string, severity: SimEvent['severity'] = 'info')
   });
 }
 
+function applyMissionResult(won: boolean): void {
+  const { stats, mission } = simEngine;
+  const timeLeft = Math.max(0, mission.deadline - mission.elapsed);
+  const flags = recordResult({
+    won,
+    score: stats.score,
+    removals: stats.removals,
+    timeLeft,
+  });
+  useSimStore.setState({ records: loadSave().records });
+  const newBests: string[] = [];
+  if (flags.newBestScore) newBests.push(`${formatNumber(stats.score)} points`);
+  if (flags.newBestRemovals) newBests.push(`${stats.removals} objects removed`);
+  if (flags.newBestTimeLeft) newBests.push(`${formatSimTime(timeLeft)} left`);
+  if (newBests.length > 0) {
+    notice(`New personal best: ${newBests.join(' · ')}.`, 'success');
+  }
+}
+
 simEngine.onEvent((ev) => {
   const store = useSimStore.getState();
   store.pushEvent(ev);
@@ -106,29 +142,31 @@ simEngine.onEvent((ev) => {
       audio.deorbit();
       break;
     case 'TOOL_DEPLOYED':
-      if (ev.meta === 'LASER') audio.laser();
-      else if (ev.meta === 'ION_TUG') audio.tug();
-      else if (ev.meta === 'DRAG_SAIL') audio.sail();
+      if (ev.meta === 'FRAGMENT_COLLECTOR') audio.collect();
       else if (ev.meta === 'MAGNETIC_SWEEP') audio.sweep();
       else if (ev.meta === 'NET') audio.net();
-      else if (ev.meta === 'KINETIC') audio.kinetic();
+      else if (ev.meta === 'ROBOTIC_ARM') audio.arm();
+      else if (ev.meta === 'HARPOON') audio.harpoon();
+      else if (ev.meta === 'CLEANUP_DRONE') audio.drone();
       break;
     case 'TOOL_UNLOCKED':
+    case 'TOOL_UPGRADED':
       audio.unlock();
       break;
     case 'SOLAR_STORM':
       audio.storm();
       break;
     case 'POWER_LOW':
-    case 'FUEL_LOW':
       audio.warn();
       break;
     case 'MISSION_SUCCESS':
       audio.win();
+      applyMissionResult(true);
       store.setPaused(true);
       break;
     case 'MISSION_FAILED':
       audio.lose();
+      applyMissionResult(false);
       store.setPaused(true);
       break;
   }

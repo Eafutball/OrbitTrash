@@ -1,11 +1,11 @@
 export type BodyType = 'DEBRIS' | 'SATELLITE' | 'INACTIVE_SATELLITE';
 export type ToolType =
-  | 'ION_TUG'
-  | 'LASER'
-  | 'DRAG_SAIL'
+  | 'FRAGMENT_COLLECTOR'
+  | 'ROBOTIC_ARM'
   | 'MAGNETIC_SWEEP'
   | 'NET'
-  | 'KINETIC';
+  | 'HARPOON'
+  | 'CLEANUP_DRONE';
 export type ToolStatus = 'AVAILABLE' | 'DEPLOYING' | 'COOLDOWN' | 'USED';
 export type MissionStatus = 'ACTIVE' | 'SUCCESS' | 'FAILED';
 
@@ -14,13 +14,13 @@ export type EventKind =
   | 'KESSLER'
   | 'TOOL_DEPLOYED'
   | 'TOOL_UNLOCKED'
+  | 'TOOL_UPGRADED'
   | 'OBJECT_REMOVED'
   | 'MISSION_SUCCESS'
   | 'MISSION_FAILED'
   | 'MISSION_RESET'
   | 'SOLAR_STORM'
   | 'POWER_LOW'
-  | 'FUEL_LOW'
   | 'NOTICE';
 
 export interface Vec3 {
@@ -39,13 +39,9 @@ export interface SimBody {
   mass: number;
   radius: number;
   dragBase: number;
-  sail: boolean;
-  sailAge: number;
-  tug: boolean;
-  tugId?: string;
   toolTarget: boolean;
   source: 'INIT' | 'TOOL' | 'FRAGMENT';
-  /** Indestructible gameplay body (e.g. the laser array platform). */
+  /** Indestructible gameplay body (e.g. the cleanup station platform). */
   protected?: boolean;
   removed?: boolean;
   /** Index of this body inside the engine's flat render buffers. */
@@ -76,34 +72,17 @@ export interface ToolState {
   unlockAt: number;
   /** True once the score threshold has been crossed this mission (sticky). */
   unlocked: boolean;
-}
-
-export interface TugEntity {
-  id: string;
-  targetId: string | null;
-  state: 'TRANSIT' | 'DOCKED' | 'IDLE';
-  pos: Vec3;
-  vel: Vec3;
-  timer: number;
-  fuel: number;
-  fuelMax: number;
+  /** Current upgrade level (1..maxLevel). Higher = faster/bigger cleaning. */
+  level: number;
+  maxLevel: number;
+  /** Score thresholds at which the tool levels up (already-capped at maxLevel). */
+  upgradeAt: number[];
 }
 
 export interface BeamEntity {
   id: string;
   targetId: string;
   t: number;
-  dur: number;
-}
-
-/** Active area-effect field (magnetic sweep) anchored to an orbiting body. */
-export interface SweepEntity {
-  id: string;
-  targetId: string;
-  pos: Vec3;
-  vel: Vec3;
-  radius: number;
-  timer: number;
   dur: number;
 }
 
@@ -143,16 +122,14 @@ export interface SimulationStats {
   removals: number;
   score: number;
   energyUsed: number;
-  /** Successful laser discharges (debris vaporized or nudges fired). */
-  laserShots: number;
+  /** Successful tool captures (objects removed instantly). */
+  captures: number;
   elapsed: number;
   deadline: number;
   kessler: boolean;
   battery: number;
   batteryMax: number;
   chargeRate: number;
-  tugFuel: number;
-  tugFuelMax: number;
   stormActive: boolean;
   stormTimeLeft: number;
   storms: number;

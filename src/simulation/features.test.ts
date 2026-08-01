@@ -5,14 +5,15 @@ import {
   BATTERY_MAX,
   SOLAR_BASE,
   SOLAR_STORM_MULT,
-  TUG_FUEL_MAX,
+  ARM_COST_LEVELS,
+  NET_CAPACITY_LEVELS,
+  COLLECTOR_COOLDOWN_LEVELS,
 } from './engine';
 import type { SimBody } from '../types';
 
 function clearBodies(eng: SimEngine): void {
   eng.bodies.length = 0;
   eng.bodyIndex.clear();
-  eng.tugs = [];
   eng.beams = [];
   eng.explosions = [];
 }
@@ -38,9 +39,6 @@ function makeBody(
     mass: opts.mass ?? 1,
     radius: opts.radius ?? 1,
     dragBase: opts.dragBase ?? 0,
-    sail: opts.sail ?? false,
-    sailAge: opts.sailAge ?? 0,
-    tug: opts.tug ?? false,
     toolTarget: opts.toolTarget ?? false,
     source: opts.source ?? 'INIT',
   };
@@ -89,7 +87,9 @@ describe('battery & solar power', () => {
   it('emits a POWER_LOW event when the battery drops below 10%', () => {
     const eng = new SimEngine();
     clearBodies(eng);
-    eng.power.battery = BATTERY_MAX * 0.1;
+    eng.power.panelAngle = Math.PI / 2; // anti-aligned → no solar charging
+    eng.power.sunAngle = -Math.PI / 2;
+    eng.power.battery = BATTERY_MAX * 0.09;
 
     eng.tick();
 
@@ -184,83 +184,67 @@ describe('solar storms', () => {
   });
 });
 
-describe('ion tug fuel & mass sensitivity', () => {
-  it('light debris deorbits, heavy derelicts do not', () => {
-    const light = new SimEngine();
-    clearBodies(light);
-    const r = EARTH_RADIUS + 500;
-    const v = Math.sqrt(398600.4418 / r);
-    const b = makeBody('light', [r, 0, 0], [0, v, 0], { mass: 1 });
-    addBody(light, b);
-    expect(light.deployTug('light').ok).toBe(true);
-    for (let i = 0; i < 400 && !b.removed; i++) light.tick();
-    expect(b.removed).toBe(true);
-
-    const heavy = new SimEngine();
-    clearBodies(heavy);
-    const h = makeBody('heavy', [r, 0, 0], [0, v, 0], { mass: 10 });
-    addBody(heavy, h);
-    expect(heavy.deployTug('heavy').ok).toBe(true);
-    for (let i = 0; i < 400 && !h.removed; i++) heavy.tick();
-    expect(h.removed ?? false).toBe(false);
-  });
-
-  it('runs out of propellant on a very heavy object and releases it', () => {
+describe('tool level scaling', () => {
+  it('robotic arm battery cost drops as the tool levels up', () => {
     const eng = new SimEngine();
     clearBodies(eng);
     const r = EARTH_RADIUS + 500;
     const v = Math.sqrt(398600.4418 / r);
-    const h = makeBody('h', [r, 0, 0], [0, v, 0], { mass: 200 });
-    addBody(eng, h);
-    expect(eng.deployTug('h').ok).toBe(true);
+    addBody(eng, makeBody('t', [r, 0, 0], [0, v, 0]));
+    eng.stats.score = 300;
+    eng.tick();
+    const arm = eng.tools.find((x) => x.type === 'ROBOTIC_ARM')!;
+    expect(arm.level).toBe(2);
+    eng.power.battery = 800;
 
-    for (let i = 0; i < 5000 && !h.toolTarget; i++) eng.tick();
-    expect(h.toolTarget).toBe(true);
-
-    for (let i = 0; i < 2000 && eng.tugs[0].state !== 'IDLE'; i++) eng.tick();
-
-    const tug = eng.tugs[0];
-    expect(tug.state).toBe('IDLE');
-    expect(h.toolTarget).toBe(false);
-    expect(tug.fuel).toBeLessThan(1);
-    expect(eng.stats.tugFuel).toBeLessThan(1);
-    const ev = eng.events.find((e) => e.kind === 'FUEL_LOW');
-    expect(ev).toBeDefined();
-    expect(ev!.severity).toBe('warning');
+    expect(eng.deployArm('t').ok).toBe(true);
+    expect(eng.power.battery).toBeCloseTo(800 - ARM_COST_LEVELS[1], 6);
+    expect(eng.stats.energyUsed).toBe(ARM_COST_LEVELS[1]);
   });
 
-  it('regenerates propellant while idle', () => {
+  it('net capacity grows with level, capping the number of captures', () => {
     const eng = new SimEngine();
     clearBodies(eng);
     const r = EARTH_RADIUS + 500;
     const v = Math.sqrt(398600.4418 / r);
-    const h = makeBody('h', [r, 0, 0], [0, v, 0], { mass: 200 });
-    addBody(eng, h);
-    eng.deployTug('h');
-    for (let i = 0; i < 5000 && !h.toolTarget; i++) eng.tick();
-    for (let i = 0; i < 2000 && eng.tugs[0].state !== 'IDLE'; i++) eng.tick();
-    const spent = eng.tugs[0].fuel;
-    const idle = eng.tugs[0].state;
+    addBody(eng, makeBody('anchor', [r, 0, 0], [0, v, 0], { type: 'SATELLITE', radius: 1 }));
+    for (let i = 0; i < 25; i++) {
+      addBody(eng, makeBody(`d${i}`, [r + i * 3, 0, 0], [0, v, 0], { radius: 1 }));
+    }
+    eng.stats.score = 500;
+    eng.tick();
+    const net = eng.tools.find((x) => x.type === 'NET')!;
+    expect(net.level).toBe(2);
 
-    for (let i = 0; i < 100; i++) eng.tick();
-
-    expect(idle).toBe('IDLE');
-    expect(eng.tugs[0].fuel).toBeGreaterThan(spent);
-    expect(eng.stats.tugFuel).toBeLessThanOrEqual(TUG_FUEL_MAX);
+    expect(eng.deployNet('anchor').ok).toBe(true);
+    expect(eng.stats.removals).toBe(NET_CAPACITY_LEVELS[1]);
   });
 
-  it('tows are refused while the tug is busy or depleted', () => {
+  it('fragment collector cooldown shortens as it levels up', () => {
+    const eng = new SimEngine();
+    clearBodies(eng);
+    eng.stats.score = 500;
+    eng.tick();
+    const col = eng.tools.find((x) => x.type === 'FRAGMENT_COLLECTOR')!;
+    expect(col.level).toBe(3);
+    expect(col.cooldown).toBe(COLLECTOR_COOLDOWN_LEVELS[2]);
+  });
+
+  it('tools stay at their level-based cost after score drops', () => {
     const eng = new SimEngine();
     clearBodies(eng);
     const r = EARTH_RADIUS + 500;
     const v = Math.sqrt(398600.4418 / r);
-    const h = makeBody('h', [r, 0, 0], [0, v, 0], { mass: 200 });
-    const other = makeBody('o', [r, 0, 0], [0, v, 0], { mass: 1 });
-    addBody(eng, h);
-    addBody(eng, other);
-    eng.deployTug('h');
+    addBody(eng, makeBody('t', [r, 0, 0], [0, v, 0]));
+    eng.stats.score = 300;
+    eng.tick();
+    eng.stats.score = -10;
+    eng.tick();
+    const arm = eng.tools.find((x) => x.type === 'ROBOTIC_ARM')!;
+    expect(arm.level).toBe(2);
+    eng.power.battery = 800;
 
-    const second = eng.deployTug('o');
-    expect(second.ok).toBe(false);
+    expect(eng.deployArm('t').ok).toBe(true);
+    expect(eng.power.battery).toBeCloseTo(800 - ARM_COST_LEVELS[1], 6);
   });
 });
